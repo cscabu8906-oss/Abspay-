@@ -16,6 +16,7 @@ const {
   createUserSession,
   rotateRefreshSession,
   revokeAllUserSessions,
+  verifyAndConsumeBackupCode,
   parseCookies,
   setRefreshCookie,
   clearRefreshCookie
@@ -572,10 +573,22 @@ router.post('/refresh', verifyCookieOriginOrXhr, async (req, res) => {
 
 router.post('/admin/login', async (req, res) => {
   try {
-    const { email, password, totpCode } = req.body || {};
+    const {
+      email,
+      password,
+      totpCode,
+      backupCode,
+      deviceId = 'admin-web',
+      deviceName = 'Admin Console',
+      platform = 'web',
+      osVersion = '',
+      appVersion = '',
+      fcmToken = null
+    } = req.body || {};
     if (!email || !password) {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
+    const cleanPlatform = platform === 'android' ? 'android' : 'web';
     const ip = getClientIp(req);
     const userAgent = req.headers['user-agent'] || '';
 
@@ -606,9 +619,18 @@ router.post('/admin/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid admin credentials.' });
     }
 
+    let usedBackupCode = false;
     if (user.totp_enabled && user.totp_secret_encrypted) {
-      if (!totpCode || !authenticator.check(String(totpCode).trim(), user.totp_secret_encrypted)) {
-        return res.status(401).json({ error: 'Valid 2FA Authenticator code required.', requires2fa: true });
+      const codeInput = String(totpCode || '').trim();
+      const backupInput = String(backupCode || (codeInput.includes('-') || codeInput.length >= 8 ? codeInput : '')).trim();
+      const totpOk = codeInput.length === 6 && authenticator.check(codeInput, user.totp_secret_encrypted);
+      if (!totpOk) {
+        if (backupInput) {
+          usedBackupCode = await verifyAndConsumeBackupCode(pool, user, backupInput);
+        }
+        if (!usedBackupCode) {
+          return res.status(401).json({ error: 'Valid 2FA Authenticator code or single-use backup code required.', requires2fa: true });
+        }
       }
     }
 
@@ -617,24 +639,49 @@ router.post('/admin/login', async (req, res) => {
         `UPDATE customers SET failed_login_attempts = 0, locked_until = NULL, last_login_at = NOW() WHERE id = $1`,
         [user.id]
       );
+      if (cleanPlatform === 'android') {
+        await client.query(
+          `INSERT INTO devices (user_id, device_id, device_name, platform, os_version, app_version, fcm_token, last_ip, is_revoked, last_active_at)
+           VALUES ($1, $2, $3, 'android', $4, $5, $6, $7, FALSE, NOW())
+           ON CONFLICT (user_id, device_id) DO UPDATE SET
+             device_name = EXCLUDED.device_name,
+             os_version = EXCLUDED.os_version,
+             app_version = EXCLUDED.app_version,
+             fcm_token = COALESCE(EXCLUDED.fcm_token, devices.fcm_token),
+             last_ip = EXCLUDED.last_ip,
+             is_revoked = FALSE,
+             last_active_at = NOW()`,
+          [user.id, deviceId, deviceName, osVersion, appVersion, fcmToken, ip || null]
+        );
+      }
       const s = await createUserSession(client, {
         user,
-        deviceId: 'admin-web',
-        deviceName: 'Admin Web Console',
-        platform: 'web',
+        deviceId: cleanPlatform === 'android' ? deviceId : 'admin-web',
+        deviceName: cleanPlatform === 'android' ? deviceName : 'Admin Web Console',
+        platform: cleanPlatform,
         ipAddress: ip,
         userAgent
       });
       await client.query(
         `INSERT INTO audit_logs (actor_user_id, actor_role, action, resource_type, resource_id, ip_address, user_agent, severity)
-         VALUES ($1, $2, $3, 'customer', $4, $5, $6, 'info')`,
-        [user.id, user.role, user.totp_enabled ? 'admin_login_2fa' : 'admin_login', user.id, ip || null, userAgent]
+         VALUES ($1, $2, $3, 'customer', $4, $5, $6, $7)`,
+        [
+          user.id,
+          user.role,
+          usedBackupCode ? 'admin_login_backup_code' : (user.totp_enabled ? 'admin_login_2fa' : 'admin_login'),
+          user.id,
+          ip || null,
+          userAgent,
+          usedBackupCode ? 'warning' : 'info'
+        ]
       );
       return s;
     });
 
     const permissions = await resolvePermissionsForRole(user.role);
-    setRefreshCookie(res, req, session.refreshToken);
+    if (cleanPlatform === 'web') {
+      setRefreshCookie(res, req, session.refreshToken);
+    }
 
     res.json({
       success: true,

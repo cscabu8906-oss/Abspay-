@@ -7,6 +7,68 @@ const { pool } = require('../db/pool');
 const ACCESS_TOKEN_TTL = '15m';
 const REFRESH_TOKEN_TTL_DAYS = 14;
 const REFRESH_COOKIE_NAME = 'abspay_rt';
+const ADMIN_ROLES_SET = new Set(['super_admin', 'admin', 'finance_manager', 'support_manager', 'api_manager']);
+
+function maskSecretValue(value, keepTail = 4) {
+  const s = String(value || '').trim();
+  if (!s) return '';
+  if (s.length <= keepTail + 2) return '****';
+  return `${s.slice(0, Math.min(4, s.length - keepTail))}****${s.slice(-keepTail)}`;
+}
+
+function hashBackupCode(rawCode, userId) {
+  const clean = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return crypto
+    .createHmac('sha256', config.jwtSecret)
+    .update(`abspay_2fa_backup:${userId}:${clean}`)
+    .digest('hex');
+}
+
+function generateBackupCodes(userId, count = 8) {
+  const plainCodes = [];
+  const hashedRecords = [];
+  for (let i = 0; i < count; i += 1) {
+    const partA = crypto.randomBytes(2).toString('hex').toUpperCase();
+    const partB = crypto.randomBytes(2).toString('hex').toUpperCase();
+    const code = `${partA}-${partB}`;
+    plainCodes.push(code);
+    hashedRecords.push({
+      hash: hashBackupCode(code, userId),
+      usedAt: null
+    });
+  }
+  return { plainCodes, hashedRecords };
+}
+
+async function verifyAndConsumeBackupCode(dbOrClient, user, candidateCode) {
+  const clean = String(candidateCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!clean || clean.length < 6) return false;
+  const records = Array.isArray(user.backup_codes_hashes) ? user.backup_codes_hashes : [];
+  if (records.length === 0) return false;
+
+  const candidateHash = hashBackupCode(clean, user.id);
+  const candBuf = Buffer.from(candidateHash, 'utf8');
+  let matchedIdx = -1;
+
+  for (let i = 0; i < records.length; i += 1) {
+    const rec = records[i];
+    if (!rec || rec.usedAt || !rec.hash) continue;
+    const storedBuf = Buffer.from(String(rec.hash), 'utf8');
+    if (storedBuf.length === candBuf.length && crypto.timingSafeEqual(storedBuf, candBuf)) {
+      matchedIdx = i;
+      break;
+    }
+  }
+
+  if (matchedIdx < 0) return false;
+
+  const updated = records.map((r, idx) => (idx === matchedIdx ? { ...r, usedAt: new Date().toISOString() } : r));
+  await dbOrClient.query(
+    `UPDATE customers SET backup_codes_hashes = $1::jsonb, updated_at = NOW() WHERE id = $2`,
+    [JSON.stringify(updated), user.id]
+  );
+  return true;
+}
 
 function getEncryptionKeyBuffer() {
   if (!config.dataEncryptionKey) return null;
@@ -204,9 +266,9 @@ async function rotateRefreshSession(rawRefreshToken, { ipAddress, userAgent, pla
 
     const user = userRes.rows[0];
     const reqPlatform = platform || sess.platform || 'web';
-    if (reqPlatform === 'android' && user.role !== 'retailer') {
+    if (reqPlatform === 'android' && user.role !== 'retailer' && !ADMIN_ROLES_SET.has(user.role)) {
       await client.query('COMMIT');
-      throw Object.assign(new Error('ABSPAY Android app is strictly for Retailer accounts.'), { statusCode: 403 });
+      throw Object.assign(new Error('ABSPAY Android app is restricted to Retailer and Admin Control sessions.'), { statusCode: 403 });
     }
 
     if (sess.device_id) {
@@ -296,6 +358,10 @@ module.exports = {
   REFRESH_COOKIE_NAME,
   encryptSecret,
   decryptSecret,
+  maskSecretValue,
+  hashBackupCode,
+  generateBackupCodes,
+  verifyAndConsumeBackupCode,
   validateSafeWebhookUrl,
   normalizeAndValidateIpList,
   hashRefreshToken,

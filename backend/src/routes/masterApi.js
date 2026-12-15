@@ -62,6 +62,10 @@ router.post('/recharge', async (req, res) => {
 
     const amountPaise = Math.round(Number(amountRupees) * 100);
     const serviceCode = mapRechargeServiceCode(serviceType);
+    const allowedServices = Array.isArray(req.apiClient.allowed_services) ? req.apiClient.allowed_services : null;
+    if (allowedServices && allowedServices.length > 0 && !allowedServices.includes(serviceCode)) {
+      return res.status(403).json({ error: `Service '${serviceCode}' is not enabled for this Sub API Partner.`, requestId: req.requestId });
+    }
     const cleanOperator = String(operatorCode).trim().toUpperCase();
     const referenceId = `MAPI${Date.now()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
@@ -190,6 +194,10 @@ router.post('/bills/pay', async (req, res) => {
     }
     if (!req.apiClient.live_enabled) {
       return res.status(403).json({ error: 'Live BBPS API access requires Admin approval', requestId: req.requestId });
+    }
+    const allowedServices = Array.isArray(req.apiClient.allowed_services) ? req.apiClient.allowed_services : null;
+    if (allowedServices && allowedServices.length > 0 && !allowedServices.includes(cleanCategory)) {
+      return res.status(403).json({ error: `Service '${cleanCategory}' is not enabled for this Sub API Partner.`, requestId: req.requestId });
     }
 
     const existing = await pool.query(

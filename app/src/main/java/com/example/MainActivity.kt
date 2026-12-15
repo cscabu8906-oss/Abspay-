@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
                 LocalActivityResultRegistryOwner provides this@MainActivity,
                 LocalOnBackPressedDispatcherOwner provides this@MainActivity
             ) {
-                AbspayTheme {
+                AbspayTheme(darkTheme = uiState.darkMode) {
                     if (showSplash) {
                         SplashScreen(onSplashComplete = { showSplash = false })
                     } else {

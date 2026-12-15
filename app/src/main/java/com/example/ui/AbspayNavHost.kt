@@ -22,6 +22,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
+import com.example.ui.admin.AdminShellScreen
+
+private val ADMIN_ROLES = setOf("super_admin", "admin", "finance_manager", "support_manager", "api_manager")
 
 object AbspayRoutes {
     const val HOME = "home"
@@ -65,6 +68,12 @@ fun AbspayMainShell(
     }
 
     val isAuthenticated = uiState.sessionState == AuthSessionState.Authenticated
+    val isAdminRole = uiState.profile?.role in ADMIN_ROLES
+
+    if (isAuthenticated && isAdminRole) {
+        AdminShellScreen(uiState = uiState, viewModel = viewModel)
+        return
+    }
 
     val navItems = if (isAuthenticated) {
         listOf(
@@ -158,7 +167,9 @@ private fun AbspayNavGraph(
             onSendResetOtp = viewModel::sendPasswordResetOtp,
             onResetPassword = viewModel::resetPasswordWithOtp,
             onUpdateServerUrl = viewModel::updateServerBaseUrl,
-            onRefreshHealth = viewModel::checkServerHealth
+            onRefreshHealth = viewModel::checkServerHealth,
+            onToggleDarkMode = viewModel::setDarkMode,
+            onAdminLogin = viewModel::loginAsAdmin
         )
     }
 
@@ -276,7 +287,8 @@ private fun AbspayNavGraph(
                     onLoadTickets = viewModel::loadTickets,
                     onSubmitTicket = viewModel::submitSupportTicket,
                     onUpdateServerUrl = viewModel::updateServerBaseUrl,
-                    onLogout = viewModel::logout
+                    onLogout = viewModel::logout,
+                    onToggleDarkMode = viewModel::setDarkMode
                 )
             }
         }

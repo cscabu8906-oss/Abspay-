@@ -180,4 +180,160 @@ interface AbspayApiService {
 
     @POST("b2b/settlements")
     suspend fun requestSettlement(@Body body: SettlementRequest): GenericSuccessResponse
+
+    // Master Admin Authentication & Control Endpoints
+    @POST("auth/admin/login")
+    suspend fun adminLogin(@Body body: AdminLoginRequest): VerifyOtpResponse
+
+    @GET("admin/overview")
+    suspend fun getAdminOverview(): AdminOverviewResponse
+
+    @GET("admin/user-data/users")
+    suspend fun getAdminUsers(
+        @Query("q") q: String? = null,
+        @Query("role") role: String? = null,
+        @Query("limit") limit: Int = 50
+    ): AdminUsersListResponse
+
+    @POST("admin/users")
+    suspend fun createAdminUser(@Body body: AdminCreateUserRequest): GenericSuccessResponse
+
+    @PATCH("admin/customers/{id}")
+    suspend fun updateAdminCustomer(@Path("id") id: String, @Body body: AdminCustomerPatchRequest): GenericSuccessResponse
+
+    @GET("admin/distributors")
+    suspend fun getAdminDistributors(): AdminDistributorsResponse
+
+    @POST("admin/distributors")
+    suspend fun createAdminDistributor(@Body body: AdminCreateDistributorRequest): GenericSuccessResponse
+
+    @PATCH("admin/distributors/{id}")
+    suspend fun updateAdminDistributor(@Path("id") id: String, @Body body: AdminPatchDistributorRequest): GenericSuccessResponse
+
+    @GET("admin/super-distributors")
+    suspend fun getAdminSuperDistributors(): AdminSuperDistributorsResponse
+
+    @POST("admin/super-distributors")
+    suspend fun createAdminSuperDistributor(@Body body: AdminCreateSuperDistRequest): GenericSuccessResponse
+
+    @PATCH("admin/super-distributors/{id}")
+    suspend fun updateAdminSuperDistributor(@Path("id") id: String, @Body body: AdminPatchSuperDistRequest): GenericSuccessResponse
+
+    @GET("admin/sub-api-partners")
+    suspend fun getAdminSubApiPartners(): AdminSubApiPartnersResponse
+
+    @POST("admin/sub-api-partners")
+    suspend fun createAdminSubApiPartner(@Body body: AdminCreateSubPartnerRequest): AdminPartnerCreatedResponse
+
+    @POST("admin/api-clients/{id}/rotate-secret")
+    suspend fun rotateAdminApiClientSecret(@Path("id") id: String): AdminPartnerCreatedResponse
+
+    @POST("admin/api-clients/{id}/revoke")
+    suspend fun revokeAdminApiClient(@Path("id") id: String): GenericSuccessResponse
+
+    @GET("admin/services")
+    suspend fun getAdminServices(): AdminServicesResponse
+
+    @retrofit2.http.PUT("admin/services/{code}")
+    suspend fun updateAdminService(@Path("code") code: String, @Body body: AdminServiceUpdateRequest): GenericSuccessResponse
+
+    @retrofit2.http.PUT("admin/operators/{code}")
+    suspend fun updateAdminOperator(@Path("code") code: String, @Body body: AdminOperatorUpdateRequest): GenericSuccessResponse
+
+    @GET("admin/api-providers")
+    suspend fun getAdminApiProviders(): AdminApiProvidersResponse
+
+    @GET("admin/services/analytics")
+    suspend fun getAdminServiceAnalytics(): AdminServiceAnalyticsResponse
+
+    @POST("admin/api-providers")
+    suspend fun createAdminApiProvider(@Body body: AdminCreateProviderRequest): GenericSuccessResponse
+
+    @retrofit2.http.PUT("admin/api-providers/{code}")
+    suspend fun updateAdminApiProvider(@Path("code") code: String, @Body body: AdminUpdateProviderRequest): GenericSuccessResponse
+
+    @POST("admin/api-providers/{code}/health-check")
+    suspend fun pingAdminApiProvider(@Path("code") code: String): AdminHealthCheckResponse
+
+    @GET("admin/otp/config")
+    suspend fun getAdminOtpConfig(): AdminOtpConfigResponse
+
+    @retrofit2.http.PUT("admin/otp/email")
+    suspend fun saveAdminEmailOtp(@Body body: AdminEmailOtpSaveRequest): GenericSuccessResponse
+
+    @POST("admin/otp/email/test")
+    suspend fun testAdminEmailOtp(@Body body: AdminTestEmailOtpRequest): AdminOtpTestResponse
+
+    @retrofit2.http.PUT("admin/otp/sms")
+    suspend fun saveAdminSmsOtp(@Body body: AdminSmsOtpSaveRequest): GenericSuccessResponse
+
+    @POST("admin/otp/sms/test")
+    suspend fun testAdminSmsOtp(@Body body: AdminTestSmsOtpRequest): AdminOtpTestResponse
+
+    @GET("admin/security/overview")
+    suspend fun getAdminSecurityOverview(): AdminSecurityOverviewResponse
+
+    @retrofit2.http.PUT("admin/security/2fa-policy")
+    suspend fun saveAdminGlobal2faPolicy(@Body body: AdminTwoFactorPolicyDto): GenericSuccessResponse
+
+    @POST("admin/security/backup-codes")
+    suspend fun generateAdminBackupCodes(): AdminBackupCodesResponse
+
+    @POST("admin/security/users/{id}/emergency-2fa-reset")
+    suspend fun emergencyResetAdminUser2fa(@Path("id") id: String, @Body body: AdminReasonRequest): GenericSuccessResponse
+
+    @POST("admin/sessions/{id}/revoke")
+    suspend fun revokeAdminSession(@Path("id") id: String): GenericSuccessResponse
+
+    @GET("admin/payment-gateways")
+    suspend fun getAdminPaymentGateways(): AdminPaymentGatewaysResponse
+
+    @retrofit2.http.PUT("admin/payment-gateways/{code}")
+    suspend fun updateAdminPaymentGateway(@Path("code") code: String, @Body body: AdminUpdateProviderRequest): GenericSuccessResponse
+
+    @GET("admin/commissions")
+    suspend fun getAdminCommissions(): AdminCommissionsResponse
+
+    @POST("admin/commissions")
+    suspend fun createAdminCommission(@Body body: AdminCreateCommissionRequest): GenericSuccessResponse
+
+    @POST("admin/commissions/preview")
+    suspend fun previewAdminCommission(@Body body: AdminCommissionPreviewRequest): AdminCommissionPreviewResponse
+
+    @GET("admin/transactions")
+    suspend fun getAdminTransactions(
+        @Query("q") q: String? = null,
+        @Query("status") status: String? = null,
+        @Query("limit") limit: Int = 40
+    ): AdminTransactionsResponse
+
+    @POST("admin/transactions/{id}/reconcile")
+    suspend fun reconcileAdminTransaction(@Path("id") id: String): AdminReconcileResponse
+
+    @POST("admin/refunds/{id}/process")
+    suspend fun processAdminRefund(@Path("id") id: String, @Body body: AdminReasonRequest): GenericSuccessResponse
+
+    @GET("admin/wallets")
+    suspend fun getAdminWallets(): AdminWalletsResponse
+
+    @POST("admin/users/{id}/wallet-adjust")
+    suspend fun adjustAdminWallet(@Path("id") id: String, @Body body: AdminWalletAdjustRequest): GenericSuccessResponse
+
+    @GET("admin/settlements")
+    suspend fun getAdminSettlements(): AdminSettlementsResponse
+
+    @POST("admin/settlements/{id}/process")
+    suspend fun processAdminSettlement(@Path("id") id: String, @Body body: AdminSettlementProcessRequest): GenericSuccessResponse
+
+    @GET("admin/roles")
+    suspend fun getAdminRoles(): AdminRolesResponse
+
+    @GET("admin/audit-logs")
+    suspend fun getAdminAuditLogs(): AdminAuditLogsResponse
+
+    @GET("admin/db-monitoring")
+    suspend fun getAdminDbMonitoring(): AdminDbMonitoringResponse
+
+    @POST("admin/notifications/broadcast")
+    suspend fun broadcastAdminFcm(@Body body: AdminBroadcastFcmRequest): AdminBroadcastFcmResponse
 }

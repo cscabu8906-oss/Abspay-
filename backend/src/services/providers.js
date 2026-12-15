@@ -1,9 +1,108 @@
 const crypto = require('crypto');
 const config = require('../config/env');
+const { pool } = require('../db/pool');
+const { decryptSecret } = require('./security');
 
 // IMPORTANT:
 // Never mark any recharge, bill payment, or gateway top-up as successful without verified upstream confirmation.
-// If upstream credentials are not configured in Hostinger VPS .env, these adapters return an explicit configuration error.
+// Provider credentials stored in DB are AES-256-GCM encrypted and decrypted server-side only.
+
+async function resolveProviderRuntime(providerCode) {
+  let row = null;
+  try {
+    const res = await pool.query(
+      `SELECT provider_code, provider_name, category, base_url, is_sandbox, is_active, timeout_ms, retry_count, credentials_encrypted, webhook_secret_encrypted, config_json
+       FROM provider_settings WHERE provider_code = $1 LIMIT 1`,
+      [providerCode]
+    );
+    row = res.rows[0] || null;
+  } catch {
+    row = null;
+  }
+
+  const creds = row?.credentials_encrypted || {};
+  let apiKey = '';
+  let apiSecret = '';
+  let webhookSecret = '';
+  try {
+    if (creds.apiKey) apiKey = decryptSecret(creds.apiKey);
+    if (creds.apiSecret) apiSecret = decryptSecret(creds.apiSecret);
+    if (row?.webhook_secret_encrypted) webhookSecret = decryptSecret(row.webhook_secret_encrypted);
+  } catch {}
+
+  if (providerCode === 'recharge_provider_primary') {
+    return {
+      providerCode,
+      baseUrl: row?.base_url || config.rechargeProvider.url || '',
+      apiKey: apiKey || config.rechargeProvider.apiKey || '',
+      webhookSecret: webhookSecret || config.rechargeProvider.webhookSecret || '',
+      timeoutMs: Number(row?.timeout_ms || 15000)
+    };
+  }
+  if (providerCode === 'bbps_provider_primary') {
+    return {
+      providerCode,
+      baseUrl: row?.base_url || config.bbpsProvider.url || '',
+      apiKey: apiKey || config.bbpsProvider.apiKey || '',
+      agentId: creds.agentId || config.bbpsProvider.agentId || '',
+      timeoutMs: Number(row?.timeout_ms || 15000)
+    };
+  }
+  if (providerCode === 'payment_gateway_primary') {
+    return {
+      providerCode,
+      provider: row?.config_json?.provider || config.paymentGateway.provider || 'razorpay',
+      baseUrl: row?.base_url || config.paymentGateway.baseUrl || 'https://api.razorpay.com/v1',
+      keyId: creds.keyId || config.paymentGateway.keyId || '',
+      keySecret: apiSecret || config.paymentGateway.keySecret || '',
+      webhookSecret: webhookSecret || config.paymentGateway.webhookSecret || '',
+      timeoutMs: Number(row?.timeout_ms || 15000)
+    };
+  }
+  return {
+    providerCode,
+    baseUrl: row?.base_url || '',
+    apiKey,
+    apiSecret,
+    webhookSecret,
+    timeoutMs: Number(row?.timeout_ms || 15000),
+    isActive: Boolean(row?.is_active)
+  };
+}
+
+async function pingProviderHealth(provider) {
+  const start = Date.now();
+  const baseUrl = String(provider.base_url || '').trim();
+  if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) {
+    const status = 'unconfigured';
+    await pool.query(
+      `UPDATE provider_settings SET last_health_check_at = NOW(), last_health_status = $1, last_latency_ms = NULL WHERE provider_code = $2`,
+      [status, provider.provider_code]
+    ).catch(() => {});
+    return { status, latencyMs: null, message: 'No HTTPS endpoint URL configured' };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(Number(provider.timeout_ms || 6000), 8000));
+    const resp = await fetch(baseUrl, { method: 'HEAD', signal: controller.signal }).catch(() => null);
+    clearTimeout(timer);
+    const latencyMs = Date.now() - start;
+    const status = resp && resp.status < 500 ? 'healthy' : 'degraded';
+    await pool.query(
+      `UPDATE provider_settings SET last_health_check_at = NOW(), last_health_status = $1, last_latency_ms = $2 WHERE provider_code = $3`,
+      [status, latencyMs, provider.provider_code]
+    ).catch(() => {});
+    return { status, latencyMs, httpStatus: resp?.status || null };
+  } catch (err) {
+    const latencyMs = Date.now() - start;
+    await pool.query(
+      `UPDATE provider_settings SET last_health_check_at = NOW(), last_health_status = 'unreachable', last_latency_ms = $1 WHERE provider_code = $2`,
+      [latencyMs, provider.provider_code]
+    ).catch(() => {});
+    return { status: 'unreachable', latencyMs, message: err.message };
+  }
+}
 
 async function executeUpstreamRecharge({ serviceType, subscriberNumber, operatorCode, circleCode, amountPaise, referenceId, sandbox = false }) {
   if (sandbox) {
@@ -18,17 +117,18 @@ async function executeUpstreamRecharge({ serviceType, subscriberNumber, operator
     };
   }
 
-  if (!config.rechargeProvider.url || !config.rechargeProvider.apiKey) {
+  const runtime = await resolveProviderRuntime('recharge_provider_primary');
+  if (!runtime.baseUrl || !runtime.apiKey) {
     const err = new Error('Authorized upstream Recharge Provider credentials are not configured on the Hostinger VPS.');
     err.statusCode = 503;
     throw err;
   }
 
-  const response = await fetch(`${config.rechargeProvider.url.replace(/\/$/, '')}/recharge`, {
+  const response = await fetch(`${runtime.baseUrl.replace(/\/$/, '')}/recharge`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.rechargeProvider.apiKey}`,
+      Authorization: `Bearer ${runtime.apiKey}`,
       'X-Idempotency-Key': referenceId
     },
     body: JSON.stringify({
@@ -46,7 +146,6 @@ async function executeUpstreamRecharge({ serviceType, subscriberNumber, operator
     throw new Error(data.message || `Recharge provider error (${response.status})`);
   }
 
-  // Strictly interpret upstream status: only 'SUCCESS' becomes 'success'
   const normalized = String(data.status || '').toUpperCase();
   const mappedStatus = normalized === 'SUCCESS'
     ? 'success'
@@ -65,18 +164,19 @@ async function executeUpstreamRecharge({ serviceType, subscriberNumber, operator
 }
 
 async function fetchBbpsBill({ category, billerId, consumerNumber }) {
-  if (!config.bbpsProvider.url || !config.bbpsProvider.apiKey) {
+  const runtime = await resolveProviderRuntime('bbps_provider_primary');
+  if (!runtime.baseUrl || !runtime.apiKey) {
     const err = new Error('Authorized NPCI BBPS provider credentials are not configured on the Hostinger VPS.');
     err.statusCode = 503;
     throw err;
   }
 
-  const response = await fetch(`${config.bbpsProvider.url.replace(/\/$/, '')}/bill/fetch`, {
+  const response = await fetch(`${runtime.baseUrl.replace(/\/$/, '')}/bill/fetch`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.bbpsProvider.apiKey}`,
-      'X-BBPS-Agent-Id': config.bbpsProvider.agentId
+      Authorization: `Bearer ${runtime.apiKey}`,
+      'X-BBPS-Agent-Id': runtime.agentId
     },
     body: JSON.stringify({ category, billerId, consumerNumber })
   });
@@ -89,18 +189,19 @@ async function fetchBbpsBill({ category, billerId, consumerNumber }) {
 }
 
 async function executeBbpsPayment({ category, billerId, consumerNumber, amountPaise, referenceId, bbpsRefId }) {
-  if (!config.bbpsProvider.url || !config.bbpsProvider.apiKey) {
+  const runtime = await resolveProviderRuntime('bbps_provider_primary');
+  if (!runtime.baseUrl || !runtime.apiKey) {
     const err = new Error('Authorized NPCI BBPS provider credentials are not configured on the Hostinger VPS.');
     err.statusCode = 503;
     throw err;
   }
 
-  const response = await fetch(`${config.bbpsProvider.url.replace(/\/$/, '')}/bill/pay`, {
+  const response = await fetch(`${runtime.baseUrl.replace(/\/$/, '')}/bill/pay`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.bbpsProvider.apiKey}`,
-      'X-BBPS-Agent-Id': config.bbpsProvider.agentId,
+      Authorization: `Bearer ${runtime.apiKey}`,
+      'X-BBPS-Agent-Id': runtime.agentId,
       'X-Idempotency-Key': referenceId
     },
     body: JSON.stringify({
@@ -135,28 +236,23 @@ async function executeBbpsPayment({ category, billerId, consumerNumber, amountPa
   };
 }
 
-/**
- * Strictly checks upstream provider status before allowing Admin reconciliation
- * to mark a pending/uncertain transaction as success or failed.
- */
 async function verifyUpstreamTransactionStatus(txn) {
   const isBill = txn.txn_type === 'bill_payment';
-  const baseUrl = isBill ? config.bbpsProvider.url : config.rechargeProvider.url;
-  const apiKey = isBill ? config.bbpsProvider.apiKey : config.rechargeProvider.apiKey;
+  const runtime = await resolveProviderRuntime(isBill ? 'bbps_provider_primary' : 'recharge_provider_primary');
 
-  if (!baseUrl || !apiKey) {
+  if (!runtime.baseUrl || !runtime.apiKey) {
     const err = new Error('Upstream provider verification credentials are not configured. Cannot mark transaction successful without provider confirmation.');
     err.statusCode = 503;
     throw err;
   }
 
   const response = await fetch(
-    `${baseUrl.replace(/\/$/, '')}/status?clientRefId=${encodeURIComponent(txn.reference_id)}`,
+    `${runtime.baseUrl.replace(/\/$/, '')}/status?clientRefId=${encodeURIComponent(txn.reference_id)}`,
     {
       method: 'GET',
       headers: {
-        Authorization: `Bearer ${apiKey}`,
-        ...(isBill && config.bbpsProvider.agentId ? { 'X-BBPS-Agent-Id': config.bbpsProvider.agentId } : {})
+        Authorization: `Bearer ${runtime.apiKey}`,
+        ...(isBill && runtime.agentId ? { 'X-BBPS-Agent-Id': runtime.agentId } : {})
       }
     }
   );
@@ -183,14 +279,15 @@ async function verifyUpstreamTransactionStatus(txn) {
 }
 
 async function createPaymentGatewayOrder({ amountPaise, referenceId, customer }) {
-  if (!config.paymentGateway.keyId || !config.paymentGateway.keySecret) {
+  const pg = await resolveProviderRuntime('payment_gateway_primary');
+  if (!pg.keyId || !pg.keySecret) {
     const err = new Error('Payment Gateway credentials (PG_KEY_ID / PG_KEY_SECRET) are not configured on Hostinger VPS.');
     err.statusCode = 503;
     throw err;
   }
 
-  const auth = Buffer.from(`${config.paymentGateway.keyId}:${config.paymentGateway.keySecret}`).toString('base64');
-  const response = await fetch(`${config.paymentGateway.baseUrl.replace(/\/$/, '')}/orders`, {
+  const auth = Buffer.from(`${pg.keyId}:${pg.keySecret}`).toString('base64');
+  const response = await fetch(`${pg.baseUrl.replace(/\/$/, '')}/orders`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -213,18 +310,19 @@ async function createPaymentGatewayOrder({ amountPaise, referenceId, customer })
   }
 
   return {
-    gatewayCode: config.paymentGateway.provider,
+    gatewayCode: pg.provider,
     gatewayOrderId: data.id,
-    keyId: config.paymentGateway.keyId,
+    keyId: pg.keyId,
     amountPaise: data.amount,
     currency: data.currency || 'INR'
   };
 }
 
-function verifyGatewayPaymentSignature({ orderId, paymentId, signature }) {
-  if (!config.paymentGateway.keySecret) return false;
+function verifyGatewayPaymentSignature({ orderId, paymentId, signature, keySecretOverride = null }) {
+  const secret = keySecretOverride || config.paymentGateway.keySecret;
+  if (!secret) return false;
   const expected = crypto
-    .createHmac('sha256', config.paymentGateway.keySecret)
+    .createHmac('sha256', secret)
     .update(`${orderId}|${paymentId}`)
     .digest('hex');
   const a = Buffer.from(expected, 'utf8');
@@ -232,10 +330,11 @@ function verifyGatewayPaymentSignature({ orderId, paymentId, signature }) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-function verifyGatewayWebhookSignature(rawBody, signatureHeader) {
-  if (!config.paymentGateway.webhookSecret) return false;
+function verifyGatewayWebhookSignature(rawBody, signatureHeader, webhookSecretOverride = null) {
+  const secret = webhookSecretOverride || config.paymentGateway.webhookSecret;
+  if (!secret) return false;
   const expected = crypto
-    .createHmac('sha256', config.paymentGateway.webhookSecret)
+    .createHmac('sha256', secret)
     .update(rawBody)
     .digest('hex');
   const a = Buffer.from(expected, 'utf8');
@@ -244,6 +343,8 @@ function verifyGatewayWebhookSignature(rawBody, signatureHeader) {
 }
 
 module.exports = {
+  resolveProviderRuntime,
+  pingProviderHealth,
   executeUpstreamRecharge,
   fetchBbpsBill,
   executeBbpsPayment,

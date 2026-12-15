@@ -23,6 +23,7 @@
       <nav class="nav-links" id="mainNav"></nav>
 
       <div class="topbar-actions">
+        <button id="themeToggleBtn" type="button" class="btn btn-outline btn-sm" onclick="toggleTheme()" aria-label="Toggle Light or Dark Mode">Theme</button>
         <select id="langSelect" class="lang-select" aria-label="Language">
           <option value="en">English</option>
           <option value="bn">বাংলা</option>
@@ -63,7 +64,10 @@
   </footer>
 
   <div id="toast" class="toast hidden"></div>
+  <div id="adminModalRoot"></div>
+  <script src="/adminI18n.js"></script>
   <script src="/adminMonitoring.js"></script>
+  <script src="/adminSections.js"></script>
   <script src="/admin.js"></script>
   <script src="/app.js"></script>
 </body>

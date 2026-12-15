@@ -42,9 +42,11 @@ fun LoginScreen(
     onSendResetOtp: (channel: String, recipient: String) -> Unit,
     onResetPassword: (channel: String, recipient: String, otp: String, newPassword: String, onDone: () -> Unit) -> Unit,
     onUpdateServerUrl: (String) -> Unit,
-    onRefreshHealth: () -> Unit
+    onRefreshHealth: () -> Unit,
+    onToggleDarkMode: (Boolean) -> Unit = {},
+    onAdminLogin: (email: String, password: String, totpCode: String?) -> Unit = { _, _, _ -> }
 ) {
-    var authTab by remember { mutableStateOf("signin") } // "signin", "signup", "otp", "forgot"
+    var authTab by remember { mutableStateOf("signin") } // "signin", "signup", "otp", "forgot", "admin"
 
     // Password Sign-In state
     var loginIdentifier by remember { mutableStateOf("") }
@@ -71,6 +73,12 @@ fun LoginScreen(
     var resetOtp by remember { mutableStateOf("") }
     var resetNewPassword by remember { mutableStateOf("") }
     var showResetPass by remember { mutableStateOf(false) }
+
+    // Master Admin login state
+    var adminEmail by remember { mutableStateOf("") }
+    var adminPassword by remember { mutableStateOf("") }
+    var adminTotp by remember { mutableStateOf("") }
+    var showAdminPass by remember { mutableStateOf(false) }
 
     var showServerDialog by remember { mutableStateOf(false) }
 
@@ -121,17 +129,31 @@ fun LoginScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = { showServerDialog = true },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("server_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Dns,
-                            contentDescription = stringResource(id = R.string.server_settings),
-                            tint = Color.White
-                        )
+                    Row {
+                        IconButton(
+                            onClick = { onToggleDarkMode(!uiState.darkMode) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("login_theme_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.darkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = stringResource(id = R.string.theme_mode_label),
+                                tint = Color.White
+                            )
+                        }
+                        IconButton(
+                            onClick = { showServerDialog = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("server_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Dns,
+                                contentDescription = stringResource(id = R.string.server_settings),
+                                tint = Color.White
+                            )
+                        }
                     }
                 }
 
@@ -270,6 +292,13 @@ fun LoginScreen(
                     label = { Text(stringResource(id = R.string.auth_tab_forgot)) },
                     leadingIcon = { Icon(Icons.Default.LockReset, contentDescription = null) },
                     modifier = Modifier.testTag("auth_tab_forgot")
+                )
+                FilterChip(
+                    selected = authTab == "admin",
+                    onClick = { authTab = "admin" },
+                    label = { Text(stringResource(id = R.string.auth_tab_admin)) },
+                    leadingIcon = { Icon(Icons.Default.AdminPanelSettings, contentDescription = null) },
+                    modifier = Modifier.testTag("auth_tab_admin")
                 )
             }
 
@@ -650,6 +679,76 @@ fun LoginScreen(
                                         .testTag("submit_reset_password_button")
                                 ) {
                                     Text(stringResource(id = R.string.btn_reset_password))
+                                }
+                            }
+                        }
+
+                        "admin" -> {
+                            Text(
+                                text = stringResource(id = R.string.admin_panel_title),
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                text = stringResource(id = R.string.admin_login_subtitle),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            OutlinedTextField(
+                                value = adminEmail,
+                                onValueChange = { adminEmail = it },
+                                label = { Text(stringResource(id = R.string.label_email_id)) },
+                                leadingIcon = { Icon(Icons.Default.AdminPanelSettings, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_email_input")
+                            )
+
+                            OutlinedTextField(
+                                value = adminPassword,
+                                onValueChange = { adminPassword = it },
+                                label = { Text(stringResource(id = R.string.label_password)) },
+                                leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                                trailingIcon = {
+                                    IconButton(onClick = { showAdminPass = !showAdminPass }) {
+                                        Icon(
+                                            imageVector = if (showAdminPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = "Toggle password visibility"
+                                        )
+                                    }
+                                },
+                                visualTransformation = if (showAdminPass) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_password_input")
+                            )
+
+                            OutlinedTextField(
+                                value = adminTotp,
+                                onValueChange = { adminTotp = it },
+                                label = { Text(stringResource(id = R.string.label_2fa_code)) },
+                                leadingIcon = { Icon(Icons.Default.VerifiedUser, contentDescription = null) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_totp_input")
+                            )
+
+                            Button(
+                                onClick = { onAdminLogin(adminEmail, adminPassword, adminTotp) },
+                                enabled = !uiState.isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("admin_signin_submit_button")
+                            ) {
+                                if (uiState.isBusy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                                } else {
+                                    Text("Sign In to Master Admin")
                                 }
                             }
                         }

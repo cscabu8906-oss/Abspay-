@@ -28,7 +28,8 @@ fun SettingsScreen(
     onLoadTickets: () -> Unit,
     onSubmitTicket: (String, String) -> Unit,
     onUpdateServerUrl: (String) -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    onToggleDarkMode: (Boolean) -> Unit = {}
 ) {
     var showServerDialog by remember { mutableStateOf(false) }
     var showSupportDialog by remember { mutableStateOf(false) }
@@ -84,6 +85,35 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // Light / Dark Mode Switch
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (uiState.darkMode) Icons.Default.DarkMode else Icons.Default.LightMode,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(id = R.string.theme_mode_label), style = MaterialTheme.typography.titleMedium)
+                }
+                Switch(
+                    checked = uiState.darkMode,
+                    onCheckedChange = onToggleDarkMode,
+                    modifier = Modifier.testTag("settings_dark_mode_switch")
+                )
             }
         }
 

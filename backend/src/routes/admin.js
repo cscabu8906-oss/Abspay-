@@ -25,12 +25,15 @@ const {
   buildUserExportPayload
 } = require('../services/adminUserDataService');
 const adminMonitoringRoutes = require('./adminMonitoring');
+const adminEcosystemRoutes = require('./adminEcosystem');
+const { maskRecipient } = require('../services/otp');
 
 const router = express.Router();
 
 router.use(requireAuth);
 router.use(requireRole(...ADMIN_PANEL_ROLES));
 router.use(adminMonitoringRoutes);
+router.use(adminEcosystemRoutes);
 
 async function writeAudit(actor, action, resourceType, resourceId, req, afterState = null, beforeState = null, severity = 'info') {
   await pool.query(
@@ -54,7 +57,7 @@ async function writeAudit(actor, action, resourceType, resourceId, req, afterSta
 // H. Master Admin Dashboard (17+ live PostgreSQL metrics)
 router.get('/overview', requirePermission('admin.dashboard.view'), async (_req, res) => {
   try {
-    const [customers, companies, distributors, retailers, txns, ledger, comm, pendingRefunds, pendingSettlements, apiLogs] = await Promise.all([
+    const [customers, companies, superDistributors, distributors, retailers, subApiPartners, txns, ledger, comm, pendingRefunds, pendingSettlements, apiLogs, dailySeries, categorySplit] = await Promise.all([
       pool.query(
         `SELECT
            COUNT(*)::int AS total_users,
@@ -64,8 +67,10 @@ router.get('/overview', requirePermission('admin.dashboard.view'), async (_req, 
          FROM customers`
       ),
       pool.query(`SELECT COUNT(*)::int AS count, COUNT(*) FILTER (WHERE approval_status='pending')::int AS pending FROM companies`),
+      pool.query(`SELECT COUNT(*)::int AS count FROM super_distributors`),
       pool.query(`SELECT COUNT(*)::int AS count FROM distributors`),
       pool.query(`SELECT COUNT(*)::int AS count FROM retailers`),
+      pool.query(`SELECT COUNT(*)::int AS count FROM sub_api_partners`),
       pool.query(
         `SELECT
            COUNT(*)::int AS total_txns,
@@ -88,7 +93,25 @@ router.get('/overview', requirePermission('admin.dashboard.view'), async (_req, 
       pool.query(`SELECT COALESCE(SUM(commission_paise), 0)::bigint AS total_commission_paise FROM commission_payouts`),
       pool.query(`SELECT COUNT(*)::int AS count FROM refunds WHERE status='pending'`),
       pool.query(`SELECT COUNT(*)::int AS count FROM settlements WHERE status='requested'`),
-      pool.query(`SELECT COUNT(*)::int AS count FROM api_logs WHERE created_at > NOW() - INTERVAL '24 hours'`)
+      pool.query(`SELECT COUNT(*)::int AS count FROM api_logs WHERE created_at > NOW() - INTERVAL '24 hours'`),
+      pool.query(
+        `SELECT TO_CHAR(DATE_TRUNC('day', created_at), 'YYYY-MM-DD') AS day,
+                COUNT(*)::int AS txn_count,
+                COUNT(*) FILTER (WHERE status = 'success')::int AS success_count,
+                COALESCE(SUM(amount_paise) FILTER (WHERE status = 'success'), 0)::bigint AS volume_paise
+         FROM transactions
+         WHERE created_at >= NOW() - INTERVAL '7 days'
+         GROUP BY DATE_TRUNC('day', created_at)
+         ORDER BY DATE_TRUNC('day', created_at) ASC`
+      ),
+      pool.query(
+        `SELECT txn_type,
+                COUNT(*)::int AS count,
+                COALESCE(SUM(amount_paise) FILTER (WHERE status = 'success'), 0)::bigint AS volume_paise
+         FROM transactions
+         GROUP BY txn_type
+         ORDER BY volume_paise DESC`
+      )
     ]);
 
     const c = customers.rows[0];
@@ -108,8 +131,10 @@ router.get('/overview', requirePermission('admin.dashboard.view'), async (_req, 
         totalWalletFloatPaise: Number(c.float_paise),
         totalCompanies: companies.rows[0].count,
         pendingCompanies: companies.rows[0].pending,
+        totalSuperDistributors: superDistributors.rows[0].count,
         totalDistributors: distributors.rows[0].count,
         totalRetailers: retailers.rows[0].count,
+        totalSubApiPartners: subApiPartners.rows[0].count,
         totalTransactions: t.total_txns,
         totalRechargeAmountPaise: Number(t.recharge_amount_paise),
         totalBillPaymentAmountPaise: Number(t.bill_amount_paise),
@@ -125,6 +150,15 @@ router.get('/overview', requirePermission('admin.dashboard.view'), async (_req, 
         pendingRefunds: pendingRefunds.rows[0].count,
         pendingSettlements: pendingSettlements.rows[0].count,
         apiCalls24h: apiLogs.rows[0].count
+      },
+      charts: {
+        dailyVolume7d: dailySeries.rows,
+        categorySplit: categorySplit.rows,
+        statusBreakdown: [
+          { status: 'success', count: t.success_count },
+          { status: 'pending', count: t.pending_count },
+          { status: 'failed', count: t.failed_count }
+        ]
       }
     });
   } catch (err) {
@@ -192,11 +226,14 @@ router.post('/users', requirePermission('admin.users.manage'), async (req, res) 
 });
 
 router.patch('/customers/:id', requirePermission('admin.users.manage'), async (req, res) => {
-  const { isActive, kycStatus, kycNotes, role, dailyTxnLimitRupees, perTxnLimitRupees, suspiciousFlag, suspiciousReason } = req.body || {};
+  const { isActive, suspensionReason, kycStatus, kycNotes, role, dailyTxnLimitRupees, perTxnLimitRupees, suspiciousFlag, suspiciousReason } = req.body || {};
   const existingRes = await pool.query(`SELECT * FROM customers WHERE id = $1`, [req.params.id]);
   if (existingRes.rows.length === 0) return res.status(404).json({ error: 'Customer not found' });
   const target = existingRes.rows[0];
 
+  if (isActive === false && (!suspensionReason || String(suspensionReason).trim().length < 3)) {
+    return res.status(400).json({ error: 'Mandatory reason (min 3 characters) is required to suspend or block a user.' });
+  }
   if (role && ['super_admin', 'admin'].includes(role) && req.user.role !== 'super_admin') {
     return res.status(403).json({ error: 'Only Super Admin can assign Admin or Super Admin roles.' });
   }
@@ -206,10 +243,12 @@ router.patch('/customers/:id', requirePermission('admin.users.manage'), async (r
 
   const dailyPaise = dailyTxnLimitRupees !== undefined ? Math.round(Number(dailyTxnLimitRupees) * 100) : null;
   const perPaise = perTxnLimitRupees !== undefined ? Math.round(Number(perTxnLimitRupees) * 100) : null;
+  const cleanSuspensionReason = isActive === true ? null : (suspensionReason ? String(suspensionReason).trim() : null);
 
   const upd = await pool.query(
     `UPDATE customers
      SET is_active = COALESCE($1, is_active),
+         suspension_reason = CASE WHEN $1 = TRUE THEN NULL WHEN $11::text IS NOT NULL THEN $11 ELSE suspension_reason END,
          kyc_status = COALESCE($2, kyc_status),
          kyc_notes = COALESCE($3, kyc_notes),
          kyc_verified_by = CASE WHEN $2 = 'verified' THEN $4 ELSE kyc_verified_by END,
@@ -221,8 +260,8 @@ router.patch('/customers/:id', requirePermission('admin.users.manage'), async (r
          suspicious_reason = COALESCE($9, suspicious_reason),
          updated_at = NOW()
      WHERE id = $10
-     RETURNING id, full_name, role, kyc_status, is_active, daily_txn_limit_paise, per_txn_limit_paise, suspicious_flag`,
-    [isActive, kycStatus, kycNotes, req.user.id, role, dailyPaise, perPaise, suspiciousFlag, suspiciousReason, req.params.id]
+     RETURNING id, full_name, role, kyc_status, is_active, suspension_reason, daily_txn_limit_paise, per_txn_limit_paise, suspicious_flag`,
+    [isActive, kycStatus, kycNotes, req.user.id, role, dailyPaise, perPaise, suspiciousFlag, suspiciousReason, req.params.id, cleanSuspensionReason]
   );
 
   if (isActive === false) {
@@ -582,18 +621,58 @@ router.get('/commissions', requirePermission('admin.commissions.manage', 'admin.
 });
 
 router.post('/commissions', requirePermission('admin.commissions.manage'), async (req, res) => {
-  const { ruleName, targetRole, serviceType, operatorCode = 'ALL', commissionMode = 'percent', rateValue, surchargeValue = 0 } = req.body || {};
+  const {
+    ruleName,
+    targetRole,
+    serviceType,
+    operatorCode = 'ALL',
+    commissionMode = 'percent',
+    rateValue,
+    surchargeValue = 0,
+    distributorSharePercent = 0,
+    superDistributorSharePercent = 0,
+    minAmountRupees = 10,
+    maxAmountRupees = 100000,
+    effectiveFrom = null,
+    effectiveTo = null
+  } = req.body || {};
+  if (!ruleName || !targetRole || !serviceType || rateValue === undefined) {
+    return res.status(400).json({ error: 'ruleName, targetRole, serviceType, and rateValue are required.' });
+  }
   const ins = await pool.query(
-    `INSERT INTO commissions (rule_name, target_role, service_type, operator_code, commission_mode, rate_value, surcharge_value, updated_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-    [ruleName, targetRole, serviceType, String(operatorCode).toUpperCase(), commissionMode, Number(rateValue), Number(surchargeValue), req.user.id]
+    `INSERT INTO commissions
+      (rule_name, target_role, service_type, operator_code, commission_mode, rate_value, surcharge_value,
+       distributor_share_percent, super_distributor_share_percent, min_amount_paise, max_amount_paise,
+       effective_from, effective_to, updated_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+    [
+      String(ruleName).trim(),
+      targetRole,
+      serviceType,
+      String(operatorCode).toUpperCase(),
+      commissionMode,
+      Number(rateValue),
+      Number(surchargeValue || 0),
+      Number(distributorSharePercent || 0),
+      Number(superDistributorSharePercent || 0),
+      Math.round(Number(minAmountRupees || 10) * 100),
+      Math.round(Number(maxAmountRupees || 100000) * 100),
+      effectiveFrom || null,
+      effectiveTo || null,
+      req.user.id
+    ]
   );
   await writeAudit(req.user, 'admin_create_commission', 'commission', ins.rows[0].id, req, ins.rows[0]);
   res.status(201).json({ success: true, commission: ins.rows[0] });
 });
 
 router.get('/providers', requirePermission('admin.services.manage', 'admin.api.manage', 'admin.dashboard.view'), async (_req, res) => {
-  const rows = await pool.query('SELECT * FROM provider_settings ORDER BY category, priority');
+  const rows = await pool.query(
+    `SELECT id, provider_code, provider_name, category, base_url, is_sandbox, is_active, priority,
+            routing_weight, timeout_ms, retry_count, supported_methods, last_health_check_at,
+            last_health_status, last_latency_ms, updated_at
+     FROM provider_settings ORDER BY category, priority`
+  );
   res.json({ providers: rows.rows });
 });
 
@@ -702,8 +781,13 @@ router.get('/transactions', requirePermission('admin.transactions.view'), async 
     )
   ]);
 
+  const transactions = rowsRes.rows.map((r) => ({
+    ...r,
+    customer_number_masked: r.customer_number ? maskRecipient(r.customer_number) : '-'
+  }));
+
   res.json({
-    transactions: rowsRes.rows,
+    transactions,
     total: countRes.rows[0].total,
     page,
     limit
@@ -964,26 +1048,47 @@ router.get('/api-logs', requirePermission('admin.api.manage', 'admin.audit.view'
   res.json({ apiLogs: rows.rows });
 });
 
-router.get('/distributors', requirePermission('admin.users.view'), async (_req, res) => {
+router.get('/distributors', requirePermission('admin.users.view', 'admin.distributors.manage'), async (_req, res) => {
   const rows = await pool.query(
-    `SELECT d.*, u.full_name, u.mobile, u.email, u.wallet_balance_paise
-     FROM distributors d JOIN customers u ON u.id = d.user_id ORDER BY d.created_at DESC`
+    `SELECT d.*, u.full_name, u.mobile, u.email, u.wallet_balance_paise, u.is_active,
+            sd.business_name AS super_distributor_name,
+            (SELECT COUNT(*)::int FROM retailers r WHERE r.distributor_id = d.id) AS retailer_count
+     FROM distributors d
+     JOIN customers u ON u.id = d.user_id
+     LEFT JOIN super_distributors sd ON sd.id = d.super_distributor_id
+     ORDER BY d.created_at DESC`
   );
   res.json({ distributors: rows.rows });
 });
 
-router.patch('/distributors/:id', requirePermission('admin.users.manage'), async (req, res) => {
-  const { status, commissionTier, maxRetailers } = req.body || {};
+router.patch('/distributors/:id', requirePermission('admin.users.manage', 'admin.distributors.manage'), async (req, res) => {
+  const { status, commissionTier, commissionSharePercent, maxRetailers, superDistributorId, territory, kycNotes } = req.body || {};
   const upd = await pool.query(
     `UPDATE distributors
      SET status = COALESCE($1, status),
          commission_tier = COALESCE($2, commission_tier),
-         max_retailers = COALESCE($3, max_retailers),
+         commission_share_percent = COALESCE($3, commission_share_percent),
+         max_retailers = COALESCE($4, max_retailers),
+         super_distributor_id = COALESCE($5, super_distributor_id),
+         territory = COALESCE($6, territory),
+         kyc_notes = COALESCE($7, kyc_notes),
          updated_at = NOW()
-     WHERE id = $4 RETURNING *`,
-    [status, commissionTier, maxRetailers, req.params.id]
+     WHERE id = $8 RETURNING *`,
+    [
+      status,
+      commissionTier,
+      commissionSharePercent !== undefined ? Number(commissionSharePercent) : null,
+      maxRetailers,
+      superDistributorId === '' ? null : superDistributorId,
+      territory,
+      kycNotes,
+      req.params.id
+    ]
   );
   if (upd.rows.length === 0) return res.status(404).json({ error: 'Distributor not found' });
+  if (status === 'suspended' || status === 'active') {
+    await pool.query(`UPDATE customers SET is_active = $1, updated_at = NOW() WHERE id = $2`, [status === 'active', upd.rows[0].user_id]);
+  }
   await writeAudit(req.user, 'admin_update_distributor', 'distributor', req.params.id, req, upd.rows[0]);
   res.json({ success: true, distributor: upd.rows[0] });
 });

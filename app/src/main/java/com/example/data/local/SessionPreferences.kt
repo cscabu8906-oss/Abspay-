@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -18,6 +19,7 @@ class SessionPreferences(private val context: Context) {
         private val KEY_JWT_TOKEN = stringPreferencesKey("jwt_token")
         private val KEY_REFRESH_TOKEN = stringPreferencesKey("refresh_token")
         private val KEY_LANGUAGE = stringPreferencesKey("preferred_language")
+        private val KEY_DARK_MODE = booleanPreferencesKey("dark_mode_enabled")
         private val KEY_DEVICE_ID = stringPreferencesKey("device_id")
         private val KEY_API_BASE_URL = stringPreferencesKey("api_base_url")
         private val KEY_FCM_TOKEN = stringPreferencesKey("fcm_token")
@@ -26,6 +28,7 @@ class SessionPreferences(private val context: Context) {
     val jwtTokenFlow: Flow<String?> = context.dataStore.data.map { it[KEY_JWT_TOKEN] }
     val refreshTokenFlow: Flow<String?> = context.dataStore.data.map { it[KEY_REFRESH_TOKEN] }
     val languageFlow: Flow<String> = context.dataStore.data.map { it[KEY_LANGUAGE] ?: "en" }
+    val darkModeFlow: Flow<Boolean> = context.dataStore.data.map { it[KEY_DARK_MODE] ?: false }
     val apiBaseUrlFlow: Flow<String> = context.dataStore.data.map {
         it[KEY_API_BASE_URL] ?: BuildConfig.DEFAULT_API_BASE_URL
     }
@@ -64,6 +67,10 @@ class SessionPreferences(private val context: Context) {
 
     suspend fun saveLanguage(lang: String) {
         context.dataStore.edit { it[KEY_LANGUAGE] = lang }
+    }
+
+    suspend fun saveDarkMode(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_DARK_MODE] = enabled }
     }
 
     suspend fun getApiBaseUrl(): String = apiBaseUrlFlow.first()

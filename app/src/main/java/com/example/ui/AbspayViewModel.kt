@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.data.local.SessionPreferences
 import com.example.data.remote.*
+import com.example.ui.admin.AdminController
+import com.example.ui.admin.AdminPanelState
 import com.example.util.ReceiptPdfGenerator
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
@@ -27,6 +29,7 @@ sealed interface AuthSessionState {
 data class AbspayUiState(
     val sessionState: AuthSessionState = AuthSessionState.Loading,
     val language: String = "en",
+    val darkMode: Boolean = false,
     val apiBaseUrl: String = BuildConfig.DEFAULT_API_BASE_URL,
     val vpsReachable: Boolean? = null,
     val vpsStatusText: String = "",
@@ -57,7 +60,8 @@ data class AbspayUiState(
     // Public basic company config flag & Retailer Outlet Hub state
     val publicCompanyInfoEnabled: Boolean = true,
     val publicTagline: String = "",
-    val retailerOverview: B2bOverviewResponse? = null
+    val retailerOverview: B2bOverviewResponse? = null,
+    val adminPanel: AdminPanelState = AdminPanelState()
 )
 
 class AbspayViewModel(application: Application) : AndroidViewModel(application) {
@@ -68,15 +72,22 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(AbspayUiState())
     val uiState: StateFlow<AbspayUiState> = _uiState.asStateFlow()
 
+    val admin = AdminController(prefs, network, viewModelScope, _uiState)
+
     init {
         viewModelScope.launch {
             combine(
                 prefs.jwtTokenFlow,
                 prefs.languageFlow,
+                prefs.darkModeFlow,
                 prefs.apiBaseUrlFlow
-            ) { token, lang, baseUrl ->
-                Triple(token, lang, baseUrl)
-            }.collect { (token, lang, baseUrl) ->
+            ) { token, lang, dark, baseUrl ->
+                listOf(token, lang, dark, baseUrl)
+            }.collect { values ->
+                val token = values[0] as String?
+                val lang = values[1] as String
+                val dark = values[2] as Boolean
+                val baseUrl = values[3] as String
                 val session = if (token.isNullOrBlank()) {
                     AuthSessionState.Unauthenticated
                 } else {
@@ -87,6 +98,7 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                         AbspayUiState(
                             sessionState = AuthSessionState.Unauthenticated,
                             language = lang,
+                            darkMode = dark,
                             apiBaseUrl = baseUrl,
                             vpsReachable = it.vpsReachable,
                             vpsStatusText = it.vpsStatusText,
@@ -97,6 +109,7 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                         it.copy(
                             sessionState = session,
                             language = lang,
+                            darkMode = dark,
                             apiBaseUrl = baseUrl
                         )
                     }
@@ -126,6 +139,13 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearMessages() {
         _uiState.update { it.copy(bannerError = null, bannerSuccess = null) }
+    }
+
+    fun setDarkMode(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.saveDarkMode(enabled)
+            _uiState.update { it.copy(darkMode = enabled) }
+        }
     }
 
     fun setLanguage(lang: String) {
@@ -206,6 +226,53 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 startOtpCooldownTimer(res.resendCooldownSeconds)
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
+            }
+        }
+    }
+
+    fun loginAsAdmin(email: String, password: String, totpCode: String?) {
+        if (!email.contains("@") || password.isBlank()) {
+            _uiState.update { it.copy(bannerError = "Enter valid Admin Email ID and Password") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, bannerError = null, bannerSuccess = null) }
+            val baseUrl = prefs.getApiBaseUrl()
+            val deviceId = prefs.getOrCreateDeviceId()
+            val fcmToken = prefs.getFcmToken()
+            runCatching {
+                network.api().adminLogin(
+                    AdminLoginRequest(
+                        email = email.trim().lowercase(),
+                        password = password,
+                        totpCode = totpCode?.trim()?.takeIf { it.isNotBlank() },
+                        deviceId = deviceId,
+                        deviceName = "${Build.MANUFACTURER} ${Build.MODEL}",
+                        platform = "android",
+                        osVersion = "Android ${Build.VERSION.RELEASE}",
+                        appVersion = BuildConfig.VERSION_NAME,
+                        fcmToken = fcmToken
+                    )
+                )
+            }.onSuccess { res ->
+                if (res.token.isNotBlank()) {
+                    prefs.saveTokens(res.token, res.refreshToken)
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            profile = res.user,
+                            walletBalancePaise = res.user?.walletBalancePaise ?: 0L,
+                            sessionState = AuthSessionState.Authenticated,
+                            bannerSuccess = "Master Admin signed in"
+                        )
+                    }
+                    syncFcmTokenIfAvailable()
+                    admin.loadSection()
+                } else {
+                    _uiState.update { it.copy(isBusy = false, bannerError = "Admin authentication failed") }
+                }
             }.onFailure { err ->
                 _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
             }
@@ -871,6 +938,7 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                 AbspayUiState(
                     sessionState = AuthSessionState.Unauthenticated,
                     language = it.language,
+                    darkMode = it.darkMode,
                     apiBaseUrl = it.apiBaseUrl,
                     vpsReachable = it.vpsReachable,
                     vpsStatusText = it.vpsStatusText,

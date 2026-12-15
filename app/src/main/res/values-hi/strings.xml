@@ -61,5 +61,10 @@
     <string name="btn_reset_password">OTP सत्यापित करें और रीसेट करें</string>
     <string name="btn_signin_signup">रिटेलर साइन इन</string>
     <string name="retailer_hub_title">रिटेलर आउटलेट हब</string>
-    <string name="retailer_only_notice">यह ऐप केवल रिटेलर्स के लिए है। एडमिन, डिस्ट्रीब्यूटर और API पोर्टल के लिए www.abspay.tech देखें।</string>
+    <string name="retailer_only_notice">रिटेलर POS और अधिकृत मास्टर एडमिन एक्सेस। डिस्ट्रीब्यूटर और API पोर्टल के लिए www.abspay.tech देखें।</string>
+    <string name="auth_tab_admin">मास्टर एडमिन</string>
+    <string name="admin_panel_title">ABSPAY मास्टर एडमिन</string>
+    <string name="admin_login_subtitle">एडमिन / फाइनेंस / सपोर्ट / API मैनेजर क्रेडेंशियल और वैकल्पिक 2FA या बैकअप कोड से साइन इन करें</string>
+    <string name="label_2fa_code">2FA TOTP या बैकअप कोड (वैकल्पिक)</string>
+    <string name="theme_mode_label">डार्क मोड</string>
 </resources>

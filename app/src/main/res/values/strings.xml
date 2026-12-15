@@ -61,5 +61,10 @@
     <string name="btn_reset_password">Verify OTP &amp; Reset Password</string>
     <string name="btn_signin_signup">Retailer Sign In</string>
     <string name="retailer_hub_title">Retailer Outlet Hub</string>
-    <string name="retailer_only_notice">Retailer POS App only. Admin, Distributor &amp; API Portals are available at www.abspay.tech.</string>
+    <string name="retailer_only_notice">Retailer POS &amp; Authorized Master Admin access. Distributor &amp; API Portals are available at www.abspay.tech.</string>
+    <string name="auth_tab_admin">Master Admin</string>
+    <string name="admin_panel_title">ABSPAY Master Admin</string>
+    <string name="admin_login_subtitle">Sign in with Admin / Finance / Support / API Manager credentials and optional 2FA or backup code</string>
+    <string name="label_2fa_code">2FA TOTP or Backup Code (optional)</string>
+    <string name="theme_mode_label">Dark Mode</string>
 </resources>

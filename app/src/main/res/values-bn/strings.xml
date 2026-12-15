@@ -61,5 +61,10 @@
     <string name="btn_reset_password">ওটিপি যাচাই ও পাসওয়ার্ড রিসেট</string>
     <string name="btn_signin_signup">রিটেলার লগইন</string>
     <string name="retailer_hub_title">রিটেলার আউটলেট হাব</string>
-    <string name="retailer_only_notice">এই অ্যাপটি শুধুমাত্র রিটেলারদের জন্য। অ্যাডমিন, ডিস্ট্রিবিউটর ও এপিআই পোর্টালের জন্য www.abspay.tech ভিজিট করুন।</string>
+    <string name="retailer_only_notice">রিটেলার পস ও অনুমোদিত মাস্টার অ্যাডমিন অ্যাক্সেস। ডিস্ট্রিবিউটর ও এপিআই পোর্টালের জন্য www.abspay.tech ভিজিট করুন।</string>
+    <string name="auth_tab_admin">মাস্টার অ্যাডমিন</string>
+    <string name="admin_panel_title">ABSPAY মাস্টার অ্যাডমিন</string>
+    <string name="admin_login_subtitle">অ্যাডমিন / ফাইন্যান্স / সাপোর্ট / এপিআই ম্যানেজার ক্রেডেনশিয়াল এবং প্রয়োজনে ২এফএ কোড দিয়ে সাইন ইন করুন</string>
+    <string name="label_2fa_code">২এফএ বা ব্যাকআপ কোড (ঐচ্ছিক)</string>
+    <string name="theme_mode_label">ডার্ক মোড</string>
 </resources>

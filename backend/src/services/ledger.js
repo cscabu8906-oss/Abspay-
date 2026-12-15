@@ -1,13 +1,15 @@
 async function resolveCommissionRule(client, { userId, role, serviceType, operatorCode, amountPaise }) {
-  // 1. User-specific commission override takes precedence
+  // 1. User-specific commission override takes precedence (respecting optional effective_from/effective_to)
   if (userId) {
     const userRuleRes = await client.query(
-      `SELECT commission_mode, rate_value
+      `SELECT commission_mode, rate_value, COALESCE(parent_share_percent, 0) AS parent_share_percent
        FROM user_commission_overrides
        WHERE is_active = TRUE
          AND user_id = $1
          AND service_type = $2
          AND (operator_code = $3 OR operator_code = 'ALL')
+         AND (effective_from IS NULL OR effective_from <= NOW())
+         AND (effective_to IS NULL OR effective_to >= NOW())
        ORDER BY CASE WHEN operator_code = $3 THEN 0 ELSE 1 END
        LIMIT 1`,
       [userId, serviceType, operatorCode || 'ALL']
@@ -21,44 +23,93 @@ async function resolveCommissionRule(client, { userId, role, serviceType, operat
         commissionPaise: Math.max(0, commissionPaise),
         commissionMode: rule.commission_mode,
         rateValue: Number(rule.rate_value),
+        parentSharePercent: Number(rule.parent_share_percent || 0),
         source: 'user_override'
       };
     }
   }
 
-  // 2. Role-level rule fallback
+  // 2. Role-level rule fallback -> 'global' fallback
   const targetRole = role === 'company_admin' ? 'company' : role;
   const res = await client.query(
-    `SELECT commission_mode, rate_value
+    `SELECT target_role, commission_mode, rate_value, COALESCE(surcharge_value, 0) AS surcharge_value,
+            COALESCE(distributor_share_percent, 0) AS distributor_share_percent,
+            COALESCE(super_distributor_share_percent, 0) AS super_distributor_share_percent
      FROM commissions
      WHERE is_active = TRUE
-       AND (target_role = $1 OR ($1 = 'company' AND target_role = 'api_client'))
+       AND (target_role = $1 OR ($1 = 'company' AND target_role = 'api_client') OR ($1 = 'sub_api_partner' AND target_role = 'api_client') OR target_role = 'global')
        AND service_type = $2
        AND (operator_code = $3 OR operator_code = 'ALL')
        AND min_amount_paise <= $4
        AND max_amount_paise >= $4
-     ORDER BY CASE WHEN operator_code = $3 THEN 0 ELSE 1 END, created_at DESC
+       AND (effective_from IS NULL OR effective_from <= NOW())
+       AND (effective_to IS NULL OR effective_to >= NOW())
+     ORDER BY CASE WHEN target_role = $1 THEN 0 WHEN target_role = 'global' THEN 2 ELSE 1 END,
+              CASE WHEN operator_code = $3 THEN 0 ELSE 1 END,
+              created_at DESC
      LIMIT 1`,
     [targetRole, serviceType, operatorCode || 'ALL', amountPaise]
   );
   if (res.rows.length === 0) {
-    return { commissionPaise: 0, commissionMode: 'percent', rateValue: 0, source: 'none' };
+    return {
+      commissionPaise: 0,
+      surchargePaise: 0,
+      commissionMode: 'percent',
+      rateValue: 0,
+      distributorSharePaise: 0,
+      superDistributorSharePaise: 0,
+      source: 'none'
+    };
   }
   const rule = res.rows[0];
   const commissionPaise = rule.commission_mode === 'flat'
     ? Math.round(Number(rule.rate_value) * 100)
     : Math.round((amountPaise * Number(rule.rate_value)) / 100);
+  const surchargePaise = rule.commission_mode === 'flat'
+    ? Math.round(Number(rule.surcharge_value || 0) * 100)
+    : Math.round((amountPaise * Number(rule.surcharge_value || 0)) / 100);
+  const distributorSharePaise = Math.round((amountPaise * Number(rule.distributor_share_percent || 0)) / 100);
+  const superDistributorSharePaise = Math.round((amountPaise * Number(rule.super_distributor_share_percent || 0)) / 100);
   return {
     commissionPaise: Math.max(0, commissionPaise),
+    surchargePaise: Math.max(0, surchargePaise),
     commissionMode: rule.commission_mode,
     rateValue: Number(rule.rate_value),
-    source: 'role_rule'
+    distributorSharePaise: Math.max(0, distributorSharePaise),
+    superDistributorSharePaise: Math.max(0, superDistributorSharePaise),
+    source: rule.target_role === 'global' ? 'global_rule' : 'role_rule'
   };
 }
 
 async function computeCommissionPaise(client, args) {
   const { commissionPaise } = await resolveCommissionRule(client, args);
   return commissionPaise;
+}
+
+async function previewCommissionCalculation(client, { userId = null, role = 'retailer', serviceType, operatorCode = 'ALL', amountRupees }) {
+  const amountPaise = Math.max(0, Math.round(Number(amountRupees || 0) * 100));
+  let resolvedRole = role;
+  if (userId && !role) {
+    const u = await client.query(`SELECT role FROM customers WHERE id = $1 LIMIT 1`, [userId]);
+    resolvedRole = u.rows[0]?.role || 'retailer';
+  }
+  const resolved = await resolveCommissionRule(client, {
+    userId,
+    role: resolvedRole,
+    serviceType,
+    operatorCode: String(operatorCode || 'ALL').toUpperCase(),
+    amountPaise
+  });
+  return {
+    amountPaise,
+    amountRupees: Number((amountPaise / 100).toFixed(2)),
+    ...resolved,
+    commissionRupees: Number((resolved.commissionPaise / 100).toFixed(2)),
+    surchargeRupees: Number(((resolved.surchargePaise || 0) / 100).toFixed(2)),
+    distributorShareRupees: Number(((resolved.distributorSharePaise || 0) / 100).toFixed(2)),
+    superDistributorShareRupees: Number(((resolved.superDistributorSharePaise || 0) / 100).toFixed(2)),
+    netPayableRupees: Number(((amountPaise - resolved.commissionPaise + (resolved.surchargePaise || 0)) / 100).toFixed(2))
+  };
 }
 
 async function debitWalletAtomic(client, {
@@ -222,6 +273,7 @@ async function awardCommissionIfVerifiedSuccess(client, txn, { serviceType, oper
 module.exports = {
   resolveCommissionRule,
   computeCommissionPaise,
+  previewCommissionCalculation,
   debitWalletAtomic,
   creditWalletAtomic,
   awardCommissionIfVerifiedSuccess

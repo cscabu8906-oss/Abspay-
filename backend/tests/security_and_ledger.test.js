@@ -657,3 +657,101 @@ test('12. Non-destructive migration 003 and audited report exports preserve exis
   assert.ok(adminRouteJs.includes('adminMonitoringRoutes'));
 });
 
+test('13. Non-destructive Migration 004 expands roles and tables without dropping or deleting production data', () => {
+  const migration004 = fs.readFileSync(path.resolve(__dirname, '../migrations/004_master_admin_ecosystem.sql'), 'utf8');
+  assert.equal(/\b(DROP\s+TABLE|TRUNCATE|DELETE\s+FROM)\b/i.test(migration004), false, 'Migration 004 must never drop, truncate, or delete production data');
+  assert.ok(migration004.includes('CREATE TABLE IF NOT EXISTS super_distributors'));
+  assert.ok(migration004.includes('CREATE TABLE IF NOT EXISTS sub_api_partners'));
+  assert.ok(migration004.includes('CREATE TABLE IF NOT EXISTS webhook_delivery_logs'));
+  assert.ok(migration004.includes('CREATE TABLE IF NOT EXISTS otp_delivery_logs'));
+  assert.ok(migration004.includes('backup_codes_hashes'));
+  assert.ok(migration004.includes('suspension_reason'));
+});
+
+test('14. Expanded 10-role RBAC permissions gate new Master Admin ecosystem controls', () => {
+  assert.ok(authMw.DEFAULT_ROLE_PERMISSIONS.super_distributor['portal.settlements']);
+  assert.ok(authMw.DEFAULT_ROLE_PERMISSIONS.sub_api_partner['portal.api_dashboard']);
+  assert.ok(authMw.DEFAULT_ROLE_PERMISSIONS.super_admin['admin.otp.manage']);
+  assert.ok(authMw.DEFAULT_ROLE_PERMISSIONS.super_admin['admin.security.2fa.manage']);
+  assert.ok(authMw.DEFAULT_ROLE_PERMISSIONS.admin['admin.gateways.manage']);
+
+  const otpGate = authMw.requirePermission('admin.otp.manage');
+  const resSupport = mockRes();
+  let supportAllowed = false;
+  otpGate(
+    { user: { id: 'sup-2', role: 'support_manager' }, permissions: authMw.DEFAULT_ROLE_PERMISSIONS.support_manager },
+    resSupport,
+    () => { supportAllowed = true; }
+  );
+  assert.equal(supportAllowed, false);
+  assert.equal(resSupport.statusCode, 403);
+});
+
+test('15. Single-use 2FA backup recovery codes hash securely, verify once, and reject replay', async () => {
+  const userId = 'u-admin-2fa-1';
+  const { plainCodes, hashedRecords } = security.generateBackupCodes(userId, 8);
+  assert.equal(plainCodes.length, 8);
+  assert.equal(hashedRecords.length, 8);
+  assert.equal(hashedRecords.every((r) => typeof r.hash === 'string' && r.hash.length === 64 && r.usedAt === null), true);
+
+  let storedRecords = hashedRecords;
+  const mockDb = {
+    query: async (sql, params) => {
+      if (sql.includes('SET backup_codes_hashes')) {
+        storedRecords = JSON.parse(params[0]);
+      }
+      return { rows: [] };
+    }
+  };
+
+  const firstUse = await security.verifyAndConsumeBackupCode(mockDb, { id: userId, backup_codes_hashes: storedRecords }, plainCodes[0]);
+  assert.equal(firstUse, true);
+  assert.ok(storedRecords[0].usedAt);
+
+  // Replay of same single-use code must fail
+  const replayUse = await security.verifyAndConsumeBackupCode(mockDb, { id: userId, backup_codes_hashes: storedRecords }, plainCodes[0]);
+  assert.equal(replayUse, false);
+
+  // Masking preserves only partial preview
+  assert.equal(security.maskSecretValue('sk_live_abcdef1234567890', 4), 'sk_l****7890');
+  assert.equal(security.maskSecretValue('abc', 4), '****');
+});
+
+test('16. Hierarchy commission calculator computes distributor & super distributor shares accurately', async () => {
+  const mockClient = {
+    query: async (sql) => {
+      if (sql.includes('FROM user_commission_overrides')) return { rows: [] };
+      if (sql.includes('FROM commissions')) {
+        return {
+          rows: [{
+            target_role: 'retailer',
+            commission_mode: 'percent',
+            rate_value: '2.50',
+            surcharge_value: '0',
+            distributor_share_percent: '0.50',
+            super_distributor_share_percent: '0.25'
+          }]
+        };
+      }
+      return { rows: [] };
+    }
+  };
+
+  const preview = await ledger.previewCommissionCalculation(mockClient, {
+    role: 'retailer',
+    serviceType: 'mobile_prepaid',
+    operatorCode: 'JIO',
+    amountRupees: 1000
+  });
+  assert.equal(preview.commissionRupees, 25);
+  assert.equal(preview.distributorShareRupees, 5);
+  assert.equal(preview.superDistributorShareRupees, 2.5);
+  assert.equal(preview.netPayableRupees, 975);
+
+  const ecoJs = fs.readFileSync(path.resolve(__dirname, '../src/routes/adminEcosystem.js'), 'utf8');
+  assert.ok(ecoJs.includes('validateSafeWebhookUrl'));
+  assert.ok(ecoJs.includes('summarizeProviderRow'));
+  assert.equal(ecoJs.includes('password_hash'), false);
+});
+
+

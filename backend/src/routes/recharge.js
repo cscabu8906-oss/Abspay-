@@ -13,6 +13,7 @@ const {
   assertServiceExecutionAllowed
 } = require('../services/serviceGate');
 const {
+  resolveProviderRuntime,
   executeUpstreamRecharge,
   fetchBbpsBill,
   executeBbpsPayment,
@@ -407,11 +408,20 @@ router.post('/bills/pay', requireAuth, async (req, res) => {
 
 router.post('/payments/initiate', requireAuth, async (req, res) => {
   try {
-    const { amountRupees } = req.body || {};
+    const { amountRupees, paymentMethod = 'upi' } = req.body || {};
     const idempotencyKey = req.headers['idempotency-key'] || `PG_${req.user.id}_${Date.now()}`;
     const amountPaise = Math.round(Number(amountRupees) * 100);
     if (!Number.isFinite(amountPaise) || amountPaise < 1000) {
       return res.status(400).json({ error: 'Minimum wallet top-up is ₹10.00' });
+    }
+
+    const pgRuntime = await resolveProviderRuntime('payment_gateway_primary');
+    if (pgRuntime.isActive === false) {
+      return res.status(503).json({ error: 'Payment Gateway is currently disabled by Administrator.' });
+    }
+    const cleanMethod = String(paymentMethod || 'upi').trim().toLowerCase();
+    if (Array.isArray(pgRuntime.supportedMethods) && pgRuntime.supportedMethods.length > 0 && !pgRuntime.supportedMethods.includes(cleanMethod)) {
+      return res.status(403).json({ error: `Payment method '${cleanMethod}' is currently disabled by Administrator.` });
     }
 
     const referenceId = `TOP${Date.now()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
@@ -443,10 +453,12 @@ router.post('/payments/verify', requireAuth, async (req, res) => {
     if (!gatewayOrderId || !gatewayPaymentId || !gatewaySignature) {
       return res.status(400).json({ error: 'gatewayOrderId, gatewayPaymentId, and gatewaySignature are required.' });
     }
+    const pgRuntime = await resolveProviderRuntime('payment_gateway_primary');
     const valid = verifyGatewayPaymentSignature({
       orderId: gatewayOrderId,
       paymentId: gatewayPaymentId,
-      signature: gatewaySignature
+      signature: gatewaySignature,
+      keySecretOverride: pgRuntime.keySecret
     });
     if (!valid) {
       return res.status(400).json({ error: 'Invalid payment gateway signature' });
@@ -501,7 +513,8 @@ router.post('/payments/verify', requireAuth, async (req, res) => {
 
 router.post('/payments/webhook', async (req, res) => {
   const sig = req.headers['x-razorpay-signature'] || req.headers['x-webhook-signature'];
-  if (!verifyGatewayWebhookSignature(req.rawBody || Buffer.from(''), sig)) {
+  const pgRuntime = await resolveProviderRuntime('payment_gateway_primary');
+  if (!verifyGatewayWebhookSignature(req.rawBody || Buffer.from(''), sig, pgRuntime.webhookSecret)) {
     return res.status(401).json({ error: 'Invalid webhook signature' });
   }
   const event = req.body?.event;

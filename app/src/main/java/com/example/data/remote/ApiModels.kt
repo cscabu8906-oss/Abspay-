@@ -73,7 +73,9 @@ data class UserProfileDto(
     val role: String = "retailer",
     val kycStatus: String = "pending",
     val preferredLanguage: String = "en",
-    val walletBalancePaise: Long = 0L
+    val walletBalancePaise: Long = 0L,
+    val totpEnabled: Boolean = false,
+    val permissions: Map<String, Boolean>? = null
 )
 
 @JsonClass(generateAdapter = true)

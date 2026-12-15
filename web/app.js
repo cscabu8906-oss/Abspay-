@@ -83,6 +83,7 @@ const inr = (paise) => `₹${(Number(paise || 0) / 100).toFixed(2)}`;
 // Page reloads rehydrate silently using the HttpOnly refresh cookie + refresh rotation.
 const state = {
   lang: 'en',
+  theme: 'light',
   route: resolveRouteFromLocation(),
   token: '',
   user: null,
@@ -92,8 +93,15 @@ const state = {
   reportFilter: { serviceCategory: '', status: '', transactionId: '', mobileNumber: '', operator: '', from: '', to: '' },
   // Admin UI state
   adminTab: 'overview',
+  adminSidebarCollapsed: false,
+  adminMobileMenu: false,
+  adminAutoLive: true,
   adminRequires2fa: false,
   pending2faSetup: null,
+  oneTimeSecretModal: null,
+  selectedSuperDistHierarchy: null,
+  selectedDistReport: null,
+  commissionPreviewResult: null,
   adminUserSearch: '',
   adminUserDataPage: 1,
   adminUserDataQ: '',
@@ -234,6 +242,9 @@ function connectWebSocket() {
       const msg = JSON.parse(ev.data);
       if (msg.type === 'transaction_update') {
         showToast(`Live Update: ${msg.transaction.reference_id} -> ${String(msg.transaction.status).toUpperCase()}`);
+        if (state.route === 'admin' && state.adminTab === 'transactions' && state.adminAutoLive !== false) {
+          render();
+        }
       }
     } catch {}
   };
@@ -1161,12 +1172,21 @@ window.createAdminUser = async () => {
 
 window.saveCustomerAdmin = async (id) => {
   try {
+    const isActive = document.getElementById(`custActive_${id}`).value === 'true';
+    let suspensionReason;
+    if (!isActive) {
+      suspensionReason = prompt('Enter mandatory reason for suspending/blocking this account (min 3 chars):', 'Policy compliance review');
+      if (!suspensionReason || suspensionReason.trim().length < 3) {
+        return showToast('Suspension reason is mandatory.', true);
+      }
+    }
     await api(`/api/v1/admin/customers/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({
         role: document.getElementById(`custRole_${id}`).value,
         kycStatus: document.getElementById(`custKyc_${id}`).value,
-        isActive: document.getElementById(`custActive_${id}`).value === 'true',
+        isActive,
+        suspensionReason: suspensionReason ? suspensionReason.trim() : undefined,
         dailyTxnLimitRupees: Number(document.getElementById(`custDaily_${id}`).value) || 500000
       })
     });
@@ -1444,10 +1464,349 @@ window.createCommissionRule = async () => {
         serviceType: document.getElementById('commServiceType').value.trim(),
         operatorCode: document.getElementById('commOperator').value.trim() || 'ALL',
         commissionMode: document.getElementById('commMode').value,
-        rateValue: parseFloat(document.getElementById('commRate').value)
+        rateValue: parseFloat(document.getElementById('commRate').value),
+        distributorSharePercent: parseFloat(document.getElementById('commDistShare')?.value || '0') || 0,
+        superDistributorSharePercent: parseFloat(document.getElementById('commSdShare')?.value || '0') || 0
       })
     });
     showToast('Commission rule created');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.previewCommissionLive = async () => {
+  try {
+    const res = await api('/api/v1/admin/commissions/preview', {
+      method: 'POST',
+      body: JSON.stringify({
+        role: document.getElementById('prevRole').value,
+        serviceType: document.getElementById('prevSvc').value.trim(),
+        operatorCode: document.getElementById('prevOp').value.trim() || 'ALL',
+        amountRupees: Number(document.getElementById('prevAmt').value) || 100
+      })
+    });
+    state.commissionPreviewResult = res.preview;
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.toggleTheme = () => {
+  state.theme = state.theme === 'dark' ? 'light' : 'dark';
+  document.body.setAttribute('data-theme', state.theme);
+  const btn = document.getElementById('themeToggleBtn');
+  if (btn) btn.textContent = state.theme === 'dark' ? 'Light' : 'Dark';
+  if (state.route === 'admin') render();
+};
+window.toggleAdminSidebar = () => { state.adminSidebarCollapsed = !state.adminSidebarCollapsed; render(); };
+window.toggleAdminMobileMenu = () => { state.adminMobileMenu = !state.adminMobileMenu; render(); };
+window.toggleAdminLiveStream = () => { state.adminAutoLive = !(state.adminAutoLive !== false); render(); };
+window.closeOneTimeModal = () => { state.oneTimeSecretModal = null; if (window.renderAdminOneTimeModal) window.renderAdminOneTimeModal(); };
+window.copyOneTimeSecret = async () => {
+  if (state.oneTimeSecretModal?.bodyText && navigator.clipboard) {
+    await navigator.clipboard.writeText(state.oneTimeSecretModal.bodyText).catch(() => {});
+    showToast('Copied to clipboard');
+  }
+};
+
+// Super Distributors & Distributors
+window.createSuperDistributor = async () => {
+  try {
+    await api('/api/v1/admin/super-distributors', {
+      method: 'POST',
+      body: JSON.stringify({
+        fullName: document.getElementById('sdName').value.trim(),
+        businessName: document.getElementById('sdBiz').value.trim(),
+        mobile: document.getElementById('sdMobile').value.trim(),
+        email: document.getElementById('sdEmail').value.trim(),
+        password: document.getElementById('sdPass').value,
+        region: document.getElementById('sdRegion').value.trim(),
+        commissionSharePercent: Number(document.getElementById('sdShare').value) || 0.5
+      })
+    });
+    showToast('Super Distributor created');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+window.setSuperDistStatus = async (id, status) => {
+  const reason = status === 'suspended' ? prompt('Enter suspension reason (min 3 chars):', 'Compliance review') : '';
+  if (status === 'suspended' && (!reason || reason.trim().length < 3)) return;
+  try {
+    await api(`/api/v1/admin/super-distributors/${id}`, { method: 'PATCH', body: JSON.stringify({ status, reason }) });
+    showToast(`Super Distributor marked ${status}`);
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+window.viewSuperDistHierarchy = async (id) => {
+  try { state.selectedSuperDistHierarchy = await api(`/api/v1/admin/super-distributors/${id}/hierarchy`); render(); }
+  catch (e) { showToast(e.message, true); }
+};
+window.closeSuperDistHierarchy = () => { state.selectedSuperDistHierarchy = null; render(); };
+
+window.createDistributor = async () => {
+  try {
+    await api('/api/v1/admin/distributors', {
+      method: 'POST',
+      body: JSON.stringify({
+        fullName: document.getElementById('distName').value.trim(),
+        businessName: document.getElementById('distBiz').value.trim(),
+        mobile: document.getElementById('distMobile').value.trim(),
+        email: document.getElementById('distEmail').value.trim(),
+        password: document.getElementById('distPass').value,
+        territory: document.getElementById('distTerr').value.trim(),
+        superDistributorId: document.getElementById('distParentSd').value || null,
+        commissionSharePercent: Number(document.getElementById('distShare').value) || 0.25
+      })
+    });
+    showToast('Distributor created');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+window.saveDistributor = async (id) => {
+  try {
+    await api(`/api/v1/admin/distributors/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        superDistributorId: document.getElementById(`distSd_${id}`).value,
+        commissionSharePercent: Number(document.getElementById(`distShare_${id}`).value) || 0,
+        status: document.getElementById(`distStat_${id}`).value
+      })
+    });
+    showToast('Distributor updated');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+window.viewDistributorReport = async (id) => {
+  try { state.selectedDistReport = await api(`/api/v1/admin/distributors/${id}/report`); render(); }
+  catch (e) { showToast(e.message, true); }
+};
+window.closeDistReport = () => { state.selectedDistReport = null; render(); };
+
+// Sub API Partners
+window.createSubApiPartner = async () => {
+  try {
+    const res = await api('/api/v1/admin/sub-api-partners', {
+      method: 'POST',
+      body: JSON.stringify({
+        fullName: document.getElementById('sapName').value.trim(),
+        partnerName: document.getElementById('sapBrand').value.trim(),
+        email: document.getElementById('sapEmail').value.trim(),
+        mobile: document.getElementById('sapMobile').value.trim(),
+        password: document.getElementById('sapPass').value,
+        webhookUrl: document.getElementById('sapWebhook').value.trim(),
+        ipWhitelist: document.getElementById('sapIps').value.split(',').map((s) => s.trim()).filter(Boolean),
+        allowedServices: document.getElementById('sapSvcs').value.split(',').map((s) => s.trim()).filter(Boolean),
+        rateLimitPerMin: Number(document.getElementById('sapRate').value) || 60
+      })
+    });
+    state.oneTimeSecretModal = {
+      title: 'Sub API Partner Credentials (Shown Once)',
+      note: res.oneTimeCredentials?.note,
+      bodyText: `Client ID: ${res.oneTimeCredentials?.clientId}\nAPI Secret: ${res.oneTimeCredentials?.apiSecret}\nHMAC Signing Secret: ${res.oneTimeCredentials?.hmacSigningSecret}`
+    };
+    showToast('Sub API Partner created');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+window.saveSubApiPartner = async (id) => {
+  try {
+    await api(`/api/v1/admin/sub-api-partners/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        rateLimitPerMin: Number(document.getElementById(`sapRate_${id}`).value) || 60,
+        liveEnabled: document.getElementById(`sapLive_${id}`).value === 'true',
+        ipWhitelist: document.getElementById(`sapIp_${id}`).value.split(',').map((s) => s.trim()).filter(Boolean),
+        webhookUrl: document.getElementById(`sapWh_${id}`).value.trim()
+      })
+    });
+    showToast('Partner configuration saved');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+window.rotateSubPartnerSecret = async (clientId) => {
+  if (!confirm('Rotating immediately invalidates old API & HMAC secrets. Continue?')) return;
+  try {
+    const res = await api(`/api/v1/admin/api-clients/${clientId}/rotate-secret`, { method: 'POST' });
+    state.oneTimeSecretModal = {
+      title: 'Rotated API & HMAC Secrets (Shown Once)',
+      note: res.oneTimeCredentials?.note,
+      bodyText: `Client ID: ${res.oneTimeCredentials?.clientId}\nAPI Secret: ${res.oneTimeCredentials?.apiSecret}\nHMAC Signing Secret: ${res.oneTimeCredentials?.hmacSigningSecret}`
+    };
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+window.revokeSubPartnerClient = async (clientId) => {
+  if (!confirm('Revoke this API Client immediately?')) return;
+  try {
+    await api(`/api/v1/admin/api-clients/${clientId}/revoke`, { method: 'POST' });
+    showToast('API Client revoked');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+// All Service APIs
+window.addApiProvider = async () => {
+  try {
+    await api('/api/v1/admin/api-providers', {
+      method: 'POST',
+      body: JSON.stringify({
+        providerCode: document.getElementById('newProvCode').value.trim(),
+        providerName: document.getElementById('newProvName').value.trim(),
+        category: document.getElementById('newProvCat').value,
+        baseUrl: document.getElementById('newProvUrl').value.trim(),
+        apiKey: document.getElementById('newProvKey').value,
+        apiSecret: document.getElementById('newProvSec').value,
+        routingWeight: Number(document.getElementById('newProvWeight').value) || 100
+      })
+    });
+    showToast('Upstream API Provider added');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+window.saveApiProvider = async (code) => {
+  try {
+    await api(`/api/v1/admin/api-providers/${encodeURIComponent(code)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        baseUrl: document.getElementById(`apUrl_${code}`).value.trim(),
+        apiKey: document.getElementById(`apKey_${code}`).value.trim() || undefined,
+        timeoutMs: Number(document.getElementById(`apTo_${code}`).value) || 15000,
+        routingWeight: Number(document.getElementById(`apWt_${code}`).value) || 100,
+        isSandbox: document.getElementById(`apSbx_${code}`).value === 'true',
+        isActive: document.getElementById(`apAct_${code}`).value === 'true'
+      })
+    });
+    showToast(`Provider ${code} updated`);
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+window.pingApiProvider = async (code) => {
+  try {
+    const res = await api(`/api/v1/admin/api-providers/${encodeURIComponent(code)}/health-check`, { method: 'POST' });
+    showToast(`Health ${code}: ${res.health?.status} (${res.health?.latencyMs ?? '-'} ms)`);
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+// OTP Setup
+window.saveEmailOtpConfig = async () => {
+  try {
+    await api('/api/v1/admin/otp/email', {
+      method: 'PUT',
+      body: JSON.stringify({
+        host: document.getElementById('emHost').value.trim(),
+        port: Number(document.getElementById('emPort').value) || 465,
+        username: document.getElementById('emUser').value.trim(),
+        password: document.getElementById('emPass').value || undefined,
+        senderName: document.getElementById('emSenderName').value.trim(),
+        senderEmail: document.getElementById('emSenderEmail').value.trim(),
+        expiryMinutes: Number(document.getElementById('emExpiry').value) || 10,
+        resendCooldownSeconds: Number(document.getElementById('emCooldown').value) || 60,
+        templates: { login: document.getElementById('emTplLogin').value.trim() }
+      })
+    });
+    showToast('Hostinger SMTP Email OTP saved');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+window.sendTestEmailOtpAdmin = async () => {
+  try {
+    const res = await api('/api/v1/admin/otp/email/test', {
+      method: 'POST',
+      body: JSON.stringify({ recipientEmail: document.getElementById('emTestAddr').value.trim() })
+    });
+    showToast(`Test Email OTP sent to ${res.recipientMasked}`);
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+window.saveSmsOtpConfig = async () => {
+  try {
+    await api('/api/v1/admin/otp/sms', {
+      method: 'PUT',
+      body: JSON.stringify({
+        providerName: document.getElementById('smProv').value.trim(),
+        providerUrl: document.getElementById('smUrl').value.trim(),
+        authKey: document.getElementById('smKey').value || undefined,
+        entityId: document.getElementById('smEntity').value.trim(),
+        senderId: document.getElementById('smSender').value.trim(),
+        maxPerHour: Number(document.getElementById('smMaxHr').value) || 5,
+        expiryMinutes: Number(document.getElementById('smExpiry').value) || 10,
+        resendCooldownSeconds: Number(document.getElementById('smCooldown').value) || 60,
+        templates: { login: { dltTemplateId: document.getElementById('smTplId').value.trim(), text: 'Your ABSPAY login OTP is {{otp}}.' } }
+      })
+    });
+    showToast('DLT SMS OTP config saved');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+window.sendTestSmsOtpAdmin = async () => {
+  try {
+    const res = await api('/api/v1/admin/otp/sms/test', {
+      method: 'POST',
+      body: JSON.stringify({ recipientMobile: document.getElementById('smTestMob').value.trim() })
+    });
+    showToast(`Test SMS OTP sent to ${res.recipientMasked}`);
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+// 2FA & Security Center
+window.saveGlobal2faPolicy = async () => {
+  try {
+    await api('/api/v1/admin/security/2fa-policy', {
+      method: 'PUT',
+      body: JSON.stringify({
+        globalEnforcement: document.getElementById('pol2faGlobal').value,
+        enforcePrivilegedRoles: document.getElementById('pol2faPriv').value === 'true'
+      })
+    });
+    showToast('Global 2FA policy updated');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+window.generateAdminBackupCodes = async () => {
+  try {
+    const res = await api('/api/v1/admin/security/backup-codes', { method: 'POST' });
+    state.oneTimeSecretModal = {
+      title: '2FA Single-Use Backup Recovery Codes',
+      note: res.note,
+      bodyText: (res.backupCodes || []).join('\n')
+    };
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+window.emergencyResetUser2fa = async (id) => {
+  const reason = prompt('Enter mandatory audit reason for emergency 2FA reset (min 5 chars):', 'User verified identity after device loss');
+  if (!reason || reason.trim().length < 5) return;
+  try {
+    await api(`/api/v1/admin/security/users/${id}/emergency-2fa-reset`, { method: 'POST', body: JSON.stringify({ reason: reason.trim() }) });
+    showToast('Emergency 2FA reset logged & sessions revoked');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+window.revokeUserSession = async (sessionId) => {
+  try {
+    await api(`/api/v1/admin/sessions/${sessionId}/revoke`, { method: 'POST' });
+    showToast('Session revoked');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+// Payment Gateways
+window.savePaymentGateway = async (code) => {
+  try {
+    await api(`/api/v1/admin/payment-gateways/${encodeURIComponent(code)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        baseUrl: document.getElementById(`gwUrl_${code}`).value.trim(),
+        keyId: document.getElementById(`gwKeyId_${code}`).value.trim() || undefined,
+        keySecret: document.getElementById(`gwSecret_${code}`).value.trim() || undefined,
+        webhookSecret: document.getElementById(`gwWh_${code}`).value.trim() || undefined,
+        supportedMethods: document.getElementById(`gwMethods_${code}`).value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+        isSandbox: document.getElementById(`gwSbx_${code}`).value === 'true',
+        isActive: document.getElementById(`gwAct_${code}`).value === 'true'
+      })
+    });
+    showToast(`Payment Gateway ${code} updated`);
     render();
   } catch (e) { showToast(e.message, true); }
 };

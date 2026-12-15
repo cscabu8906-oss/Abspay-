@@ -49,7 +49,8 @@ async function listUsersForAdmin(query = {}) {
     pool.query(
       `SELECT c.id, c.full_name, c.mobile, c.email, c.role, c.kyc_status, c.preferred_language,
               c.wallet_balance_paise, c.locked_balance_paise, c.daily_txn_limit_paise, c.per_txn_limit_paise,
-              c.suspicious_flag, c.suspicious_reason, c.is_active, c.totp_enabled,
+              c.suspicious_flag, c.suspicious_reason, c.suspension_reason, c.is_active, c.totp_enabled,
+              c.two_factor_policy, c.two_factor_method,
               c.failed_login_attempts, c.locked_until, c.last_login_at, c.created_at, c.updated_at,
               COALESCE(tx.total_txns, 0)::int AS total_txns,
               COALESCE(tx.successful_txns, 0)::int AS successful_txns,
@@ -85,8 +86,9 @@ async function buildUserDataReport(userId, query = {}) {
   const userRes = await pool.query(
     `SELECT id, full_name, mobile, email, role, kyc_status, kyc_notes, kyc_verified_at,
             preferred_language, wallet_balance_paise, locked_balance_paise,
-            daily_txn_limit_paise, per_txn_limit_paise, suspicious_flag, suspicious_reason,
-            is_active, totp_enabled, failed_login_attempts, locked_until, last_login_at,
+            daily_txn_limit_paise, per_txn_limit_paise, suspicious_flag, suspicious_reason, suspension_reason,
+            is_active, totp_enabled, two_factor_policy, two_factor_method,
+            failed_login_attempts, locked_until, last_login_at,
             created_at, updated_at
      FROM customers
      WHERE id = $1`,
