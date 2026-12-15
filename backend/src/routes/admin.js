@@ -1,4 +1,6 @@
 const express = require('express');
+const argon2 = require('argon2');
+const { authenticator } = require('otplib');
 const { pool, withTransaction } = require('../db/pool');
 const { requireAuth, requireRole, getClientIp } = require('../middleware/auth');
 const { creditWalletAtomic, debitWalletAtomic } = require('../services/ledger');
@@ -274,6 +276,172 @@ router.get('/api-logs', async (_req, res) => {
      ORDER BY l.created_at DESC LIMIT 100`
   );
   res.json({ apiLogs: rows.rows });
+});
+
+router.get('/distributors', async (_req, res) => {
+  const rows = await pool.query(
+    `SELECT d.*, u.full_name, u.mobile, u.email, u.wallet_balance_paise
+     FROM distributors d JOIN customers u ON u.id = d.user_id ORDER BY d.created_at DESC`
+  );
+  res.json({ distributors: rows.rows });
+});
+
+router.patch('/distributors/:id', async (req, res) => {
+  const { status, commissionTier, maxRetailers } = req.body || {};
+  const upd = await pool.query(
+    `UPDATE distributors
+     SET status = COALESCE($1, status),
+         commission_tier = COALESCE($2, commission_tier),
+         max_retailers = COALESCE($3, max_retailers),
+         updated_at = NOW()
+     WHERE id = $4 RETURNING *`,
+    [status, commissionTier, maxRetailers, req.params.id]
+  );
+  if (upd.rows.length === 0) return res.status(404).json({ error: 'Distributor not found' });
+  await writeAudit(req.user, 'admin_update_distributor', 'distributor', req.params.id, req, upd.rows[0]);
+  res.json({ success: true, distributor: upd.rows[0] });
+});
+
+router.get('/retailers', async (_req, res) => {
+  const rows = await pool.query(
+    `SELECT r.*, u.full_name, u.mobile, u.email, u.wallet_balance_paise
+     FROM retailers r JOIN customers u ON u.id = r.user_id ORDER BY r.created_at DESC`
+  );
+  res.json({ retailers: rows.rows });
+});
+
+router.patch('/retailers/:id', async (req, res) => {
+  const { status, commissionTier } = req.body || {};
+  const upd = await pool.query(
+    `UPDATE retailers
+     SET status = COALESCE($1, status),
+         commission_tier = COALESCE($2, commission_tier),
+         updated_at = NOW()
+     WHERE id = $3 RETURNING *`,
+    [status, commissionTier, req.params.id]
+  );
+  if (upd.rows.length === 0) return res.status(404).json({ error: 'Retailer not found' });
+  await writeAudit(req.user, 'admin_update_retailer', 'retailer', req.params.id, req, upd.rows[0]);
+  res.json({ success: true, retailer: upd.rows[0] });
+});
+
+router.get('/refunds', async (_req, res) => {
+  const rows = await pool.query(
+    `SELECT r.*, t.reference_id, c.full_name, c.mobile
+     FROM refunds r
+     JOIN transactions t ON t.id = r.original_transaction_id
+     JOIN customers c ON c.id = r.user_id
+     ORDER BY r.created_at DESC LIMIT 100`
+  );
+  res.json({ refunds: rows.rows });
+});
+
+router.get('/settlements', async (_req, res) => {
+  const rows = await pool.query(
+    `SELECT s.*, c.full_name, c.mobile, co.company_name
+     FROM settlements s
+     JOIN customers c ON c.id = s.user_id
+     LEFT JOIN companies co ON co.id = s.company_id
+     ORDER BY s.created_at DESC LIMIT 100`
+  );
+  res.json({ settlements: rows.rows });
+});
+
+router.get('/offers', async (_req, res) => {
+  const rows = await pool.query('SELECT * FROM offers ORDER BY created_at DESC');
+  res.json({ offers: rows.rows });
+});
+
+router.post('/offers', async (req, res) => {
+  const { code, title, description, serviceType = 'all', cashbackPercent = 0, maxCashbackPaise = 5000, minTxnPaise = 9900 } = req.body || {};
+  if (!code || !title) return res.status(400).json({ error: 'Offer code and title are required.' });
+  const ins = await pool.query(
+    `INSERT INTO offers (code, title, description, service_type, cashback_percent, max_cashback_paise, min_txn_paise, is_active)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE) RETURNING *`,
+    [String(code).trim().toUpperCase(), String(title).trim(), String(description || ''), serviceType, Number(cashbackPercent), Number(maxCashbackPaise), Number(minTxnPaise)]
+  );
+  await writeAudit(req.user, 'admin_create_offer', 'offer', ins.rows[0].id, req, ins.rows[0]);
+  res.status(201).json({ success: true, offer: ins.rows[0] });
+});
+
+router.patch('/offers/:id', async (req, res) => {
+  const { isActive } = req.body || {};
+  const upd = await pool.query(
+    `UPDATE offers SET is_active = COALESCE($1, is_active) WHERE id = $2 RETURNING *`,
+    [isActive, req.params.id]
+  );
+  if (upd.rows.length === 0) return res.status(404).json({ error: 'Offer not found' });
+  res.json({ success: true, offer: upd.rows[0] });
+});
+
+router.get('/tickets', async (_req, res) => {
+  const rows = await pool.query(
+    `SELECT st.*, c.full_name, c.mobile, c.email
+     FROM support_tickets st JOIN customers c ON c.id = st.user_id
+     ORDER BY st.created_at DESC LIMIT 100`
+  );
+  res.json({ tickets: rows.rows });
+});
+
+router.patch('/tickets/:id', async (req, res) => {
+  const { status, adminReply } = req.body || {};
+  const upd = await pool.query(
+    `UPDATE support_tickets
+     SET status = COALESCE($1, status),
+         admin_reply = COALESCE($2, admin_reply),
+         updated_at = NOW()
+     WHERE id = $3 RETURNING *`,
+    [status, adminReply, req.params.id]
+  );
+  if (upd.rows.length === 0) return res.status(404).json({ error: 'Ticket not found' });
+  await writeAudit(req.user, 'admin_update_ticket', 'support_ticket', req.params.id, req, upd.rows[0]);
+  res.json({ success: true, ticket: upd.rows[0] });
+});
+
+router.post('/security/2fa/setup', async (req, res) => {
+  const secret = authenticator.generateSecret();
+  await pool.query(
+    `UPDATE customers SET totp_secret_encrypted = $1, updated_at = NOW() WHERE id = $2`,
+    [secret, req.user.id]
+  );
+  const otpauthUrl = authenticator.keyuri(req.user.email || req.user.mobile || 'admin', 'ABSPAY Master Admin', secret);
+  res.json({ success: true, secret, otpauthUrl });
+});
+
+router.post('/security/2fa/enable', async (req, res) => {
+  const { totpCode } = req.body || {};
+  const uRes = await pool.query('SELECT totp_secret_encrypted FROM customers WHERE id = $1', [req.user.id]);
+  const secret = uRes.rows[0]?.totp_secret_encrypted;
+  if (!secret || !totpCode || !authenticator.check(String(totpCode).trim(), secret)) {
+    return res.status(400).json({ error: 'Invalid 6-digit Authenticator code.' });
+  }
+  await pool.query(`UPDATE customers SET totp_enabled = TRUE, updated_at = NOW() WHERE id = $1`, [req.user.id]);
+  await writeAudit(req.user, 'admin_enable_2fa', 'customer', req.user.id, req);
+  res.json({ success: true, totpEnabled: true });
+});
+
+router.post('/security/2fa/disable', async (req, res) => {
+  const { currentPassword } = req.body || {};
+  if (!currentPassword || !req.user.password_hash || !(await argon2.verify(req.user.password_hash, currentPassword))) {
+    return res.status(401).json({ error: 'Current password is required to disable 2FA.' });
+  }
+  await pool.query(`UPDATE customers SET totp_enabled = FALSE, updated_at = NOW() WHERE id = $1`, [req.user.id]);
+  await writeAudit(req.user, 'admin_disable_2fa', 'customer', req.user.id, req);
+  res.json({ success: true, totpEnabled: false });
+});
+
+router.post('/security/change-password', async (req, res) => {
+  const { currentPassword, newPassword } = req.body || {};
+  if (!currentPassword || !newPassword || String(newPassword).length < 8) {
+    return res.status(400).json({ error: 'Current password and new password (min 8 chars) are required.' });
+  }
+  if (!req.user.password_hash || !(await argon2.verify(req.user.password_hash, String(currentPassword)))) {
+    return res.status(401).json({ error: 'Current password is incorrect.' });
+  }
+  const newHash = await argon2.hash(String(newPassword), { type: argon2.argon2id });
+  await pool.query(`UPDATE customers SET password_hash = $1, updated_at = NOW() WHERE id = $2`, [newHash, req.user.id]);
+  await writeAudit(req.user, 'admin_change_password', 'customer', req.user.id, req);
+  res.json({ success: true });
 });
 
 module.exports = router;

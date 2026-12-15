@@ -1,7 +1,7 @@
 # ABSPAY Android Production APK & Signed AAB Build Guide
 
 ## 1. Prerequisites
-1. Configure your Hostinger VPS URL in `.env` or directly inside the app's **Server Endpoint** dialog (defaults to `https://api.abspay.in/api/v1/`).
+1. Configure your Hostinger VPS URL in `.env` or directly inside the app's **Server Endpoint** dialog (defaults to `https://www.abspay.tech/api/v1/`).
 2. Download `google-services.json` from Firebase Console **strictly for FCM Push Notifications** and place it in `app/google-services.json`. Do not enable Firestore or Firebase Auth.
 
 ## 2. Generate Upload Keystore (First Time Only)

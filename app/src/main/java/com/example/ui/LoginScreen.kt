@@ -22,6 +22,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.theme.AbspayElectric
@@ -33,15 +35,34 @@ import com.example.ui.theme.AbspaySuccess
 fun LoginScreen(
     uiState: AbspayUiState,
     onLanguageSelected: (String) -> Unit,
+    onPasswordLogin: (identifier: String, password: String) -> Unit,
+    onRegisterUser: (fullName: String, shopName: String, mobile: String, email: String, password: String) -> Unit,
     onSendOtp: (channel: String, recipient: String) -> Unit,
     onVerifyOtp: (channel: String, recipient: String, otp: String, fullName: String) -> Unit,
     onUpdateServerUrl: (String) -> Unit,
     onRefreshHealth: () -> Unit
 ) {
+    var authTab by remember { mutableStateOf("signin") } // "signin", "signup", "otp"
+
+    // Password Sign-In state
+    var loginIdentifier by remember { mutableStateOf("") }
+    var loginPassword by remember { mutableStateOf("") }
+    var showLoginPass by remember { mutableStateOf(false) }
+
+    // Retailer Sign-Up state (Owner Name, Shop Name, Mobile Number, Email ID, Password)
+    var signupName by remember { mutableStateOf("") }
+    var signupShopName by remember { mutableStateOf("") }
+    var signupMobile by remember { mutableStateOf("") }
+    var signupEmail by remember { mutableStateOf("") }
+    var signupPassword by remember { mutableStateOf("") }
+    var showSignupPass by remember { mutableStateOf(false) }
+
+    // OTP Login state
     var channel by remember { mutableStateOf("sms") }
     var recipient by remember { mutableStateOf("") }
     var fullName by remember { mutableStateOf("") }
     var otpCode by remember { mutableStateOf("") }
+
     var showServerDialog by remember { mutableStateOf(false) }
 
     Column(
@@ -78,7 +99,7 @@ fun LoginScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "ABSPAY",
+                                text = "ABSPAY RETAILER",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold
@@ -107,7 +128,6 @@ fun LoginScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Language Pills (EN / বাংলা / हिन्दी)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("en" to "English", "bn" to "বাংলা", "hi" to "हिन्दी").forEach { (code, label) ->
                         FilterChip(
@@ -211,126 +231,309 @@ fun LoginScreen(
                 }
             }
 
-            // OTP Card
+            // Auth Mode Switcher: Sign In | Sign Up | OTP Login
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = authTab == "signin",
+                    onClick = { authTab = "signin" },
+                    label = { Text(stringResource(id = R.string.auth_tab_signin)) },
+                    leadingIcon = { Icon(Icons.Default.Login, contentDescription = null) },
+                    modifier = Modifier.testTag("auth_tab_signin")
+                )
+                FilterChip(
+                    selected = authTab == "signup",
+                    onClick = { authTab = "signup" },
+                    label = { Text(stringResource(id = R.string.auth_tab_signup)) },
+                    leadingIcon = { Icon(Icons.Default.PersonAdd, contentDescription = null) },
+                    modifier = Modifier.testTag("auth_tab_signup")
+                )
+                FilterChip(
+                    selected = authTab == "otp",
+                    onClick = { authTab = "otp" },
+                    label = { Text(stringResource(id = R.string.auth_tab_otp)) },
+                    leadingIcon = { Icon(Icons.Default.Password, contentDescription = null) },
+                    modifier = Modifier.testTag("auth_tab_otp")
+                )
+            }
+
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Text(
-                        text = stringResource(id = R.string.login_title),
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(id = R.string.login_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FilterChip(
-                            selected = channel == "sms",
-                            onClick = { channel = "sms" },
-                            label = { Text(stringResource(id = R.string.channel_sms)) },
-                            leadingIcon = { Icon(Icons.Default.Sms, contentDescription = null) },
-                            modifier = Modifier.testTag("channel_sms_chip")
-                        )
-                        FilterChip(
-                            selected = channel == "email",
-                            onClick = { channel = "email" },
-                            label = { Text(stringResource(id = R.string.channel_email)) },
-                            leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
-                            modifier = Modifier.testTag("channel_email_chip")
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    OutlinedTextField(
-                        value = recipient,
-                        onValueChange = { recipient = it },
-                        label = { Text(stringResource(id = R.string.label_mobile_or_email)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = if (channel == "sms") KeyboardType.Phone else KeyboardType.Email
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("otp_recipient_input")
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    OutlinedTextField(
-                        value = fullName,
-                        onValueChange = { fullName = it },
-                        label = { Text(stringResource(id = R.string.label_full_name)) },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("full_name_input")
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Button(
-                        onClick = { onSendOtp(channel, recipient) },
-                        enabled = !uiState.isBusy && uiState.otpCooldownSeconds == 0,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("send_otp_button")
-                    ) {
-                        if (uiState.isBusy && !uiState.otpSent) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    when (authTab) {
+                        "signin" -> {
+                            Text(
+                                text = stringResource(id = R.string.auth_signin_title),
+                                style = MaterialTheme.typography.titleLarge
                             )
-                        } else {
-                            val txt = if (uiState.otpCooldownSeconds > 0) {
-                                "Resend in ${uiState.otpCooldownSeconds}s"
-                            } else {
-                                stringResource(id = R.string.btn_send_otp)
+                            Text(
+                                text = stringResource(id = R.string.auth_signin_subtitle),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            OutlinedTextField(
+                                value = loginIdentifier,
+                                onValueChange = { loginIdentifier = it },
+                                label = { Text(stringResource(id = R.string.label_mobile_or_email)) },
+                                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("signin_identifier_input")
+                            )
+
+                            OutlinedTextField(
+                                value = loginPassword,
+                                onValueChange = { loginPassword = it },
+                                label = { Text(stringResource(id = R.string.label_password)) },
+                                leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                                trailingIcon = {
+                                    IconButton(onClick = { showLoginPass = !showLoginPass }) {
+                                        Icon(
+                                            imageVector = if (showLoginPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = "Toggle password visibility"
+                                        )
+                                    }
+                                },
+                                visualTransformation = if (showLoginPass) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("signin_password_input")
+                            )
+
+                            Button(
+                                onClick = { onPasswordLogin(loginIdentifier, loginPassword) },
+                                enabled = !uiState.isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("signin_submit_button")
+                            ) {
+                                if (uiState.isBusy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                                } else {
+                                    Text(stringResource(id = R.string.auth_tab_signin))
+                                }
                             }
-                            Text(txt)
                         }
-                    }
 
-                    if (uiState.otpSent) {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        HorizontalDivider()
-                        Spacer(modifier = Modifier.height(16.dp))
+                        "signup" -> {
+                            Text(
+                                text = stringResource(id = R.string.auth_signup_title),
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                text = stringResource(id = R.string.auth_signup_subtitle),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
 
-                        OutlinedTextField(
-                            value = otpCode,
-                            onValueChange = { if (it.length <= 6) otpCode = it },
-                            label = { Text(stringResource(id = R.string.label_enter_otp)) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("otp_code_input")
-                        )
+                            OutlinedTextField(
+                                value = signupName,
+                                onValueChange = { signupName = it },
+                                label = { Text(stringResource(id = R.string.label_name)) },
+                                leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("signup_name_input")
+                            )
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                            OutlinedTextField(
+                                value = signupShopName,
+                                onValueChange = { signupShopName = it },
+                                label = { Text(stringResource(id = R.string.label_shop_name)) },
+                                leadingIcon = { Icon(Icons.Default.Storefront, contentDescription = null) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("signup_shop_input")
+                            )
 
-                        Button(
-                            onClick = { onVerifyOtp(channel, recipient, otpCode, fullName) },
-                            enabled = !uiState.isBusy && otpCode.length == 6,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("verify_otp_button")
-                        ) {
-                            Text(stringResource(id = R.string.btn_verify_otp))
+                            OutlinedTextField(
+                                value = signupMobile,
+                                onValueChange = { signupMobile = it },
+                                label = { Text(stringResource(id = R.string.label_mobile_number)) },
+                                leadingIcon = { Icon(Icons.Default.PhoneAndroid, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("signup_mobile_input")
+                            )
+
+                            OutlinedTextField(
+                                value = signupEmail,
+                                onValueChange = { signupEmail = it },
+                                label = { Text(stringResource(id = R.string.label_email_id)) },
+                                leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("signup_email_input")
+                            )
+
+                            OutlinedTextField(
+                                value = signupPassword,
+                                onValueChange = { signupPassword = it },
+                                label = { Text(stringResource(id = R.string.label_password_min8)) },
+                                leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                                trailingIcon = {
+                                    IconButton(onClick = { showSignupPass = !showSignupPass }) {
+                                        Icon(
+                                            imageVector = if (showSignupPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = "Toggle password visibility"
+                                        )
+                                    }
+                                },
+                                visualTransformation = if (showSignupPass) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("signup_password_input")
+                            )
+
+                            Button(
+                                onClick = { onRegisterUser(signupName, signupShopName, signupMobile, signupEmail, signupPassword) },
+                                enabled = !uiState.isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("signup_submit_button")
+                            ) {
+                                if (uiState.isBusy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                                } else {
+                                    Text(stringResource(id = R.string.btn_create_account))
+                                }
+                            }
+                        }
+
+                        "otp" -> {
+                            Text(
+                                text = stringResource(id = R.string.login_title),
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                text = stringResource(id = R.string.login_subtitle),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                FilterChip(
+                                    selected = channel == "sms",
+                                    onClick = { channel = "sms" },
+                                    label = { Text(stringResource(id = R.string.channel_sms)) },
+                                    leadingIcon = { Icon(Icons.Default.Sms, contentDescription = null) },
+                                    modifier = Modifier.testTag("channel_sms_chip")
+                                )
+                                FilterChip(
+                                    selected = channel == "email",
+                                    onClick = { channel = "email" },
+                                    label = { Text(stringResource(id = R.string.channel_email)) },
+                                    leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+                                    modifier = Modifier.testTag("channel_email_chip")
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = recipient,
+                                onValueChange = { recipient = it },
+                                label = { Text(stringResource(id = R.string.label_mobile_or_email)) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = if (channel == "sms") KeyboardType.Phone else KeyboardType.Email
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("otp_recipient_input")
+                            )
+
+                            OutlinedTextField(
+                                value = fullName,
+                                onValueChange = { fullName = it },
+                                label = { Text(stringResource(id = R.string.label_full_name)) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("full_name_input")
+                            )
+
+                            Button(
+                                onClick = { onSendOtp(channel, recipient) },
+                                enabled = !uiState.isBusy && uiState.otpCooldownSeconds == 0,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("send_otp_button")
+                            ) {
+                                if (uiState.isBusy && !uiState.otpSent) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
+                                } else {
+                                    val txt = if (uiState.otpCooldownSeconds > 0) {
+                                        "Resend in ${uiState.otpCooldownSeconds}s"
+                                    } else {
+                                        stringResource(id = R.string.btn_send_otp)
+                                    }
+                                    Text(txt)
+                                }
+                            }
+
+                            if (uiState.otpSent) {
+                                HorizontalDivider()
+                                OutlinedTextField(
+                                    value = otpCode,
+                                    onValueChange = { if (it.length <= 6) otpCode = it },
+                                    label = { Text(stringResource(id = R.string.label_enter_otp)) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("otp_code_input")
+                                )
+
+                                Button(
+                                    onClick = { onVerifyOtp(channel, recipient, otpCode, fullName) },
+                                    enabled = !uiState.isBusy && otpCode.length == 6,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("verify_otp_button")
+                                ) {
+                                    Text(stringResource(id = R.string.btn_verify_otp))
+                                }
+                            }
                         }
                     }
                 }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(id = R.string.retailer_only_notice),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(14.dp)
+                )
             }
         }
     }
@@ -360,7 +563,7 @@ fun ServerEndpointDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Point ABSPAY Android to your centralized Hostinger VPS API URL (e.g., https://api.abspay.in/api/v1/ or http://10.0.2.2:4000/api/v1/).",
+                    text = "Point ABSPAY Android to your centralized Hostinger VPS API URL (e.g., https://www.abspay.tech/api/v1/ or http://10.0.2.2:4000/api/v1/).",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 OutlinedTextField(

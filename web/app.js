@@ -40,9 +40,43 @@ const I18N = {
   }
 };
 
+const ROUTE_PATHS = {
+  home: '/',
+  services: '/services',
+  wallet: '/wallet',
+  b2b: '/b2b',
+  'api-docs': '/docs',
+  admin: '/admin',
+  about: '/about'
+};
+
+function resolveRouteFromLocation() {
+  const path = location.pathname.replace(/\/+$/, '').toLowerCase();
+  if (path === '/admin' || path.startsWith('/admin/')) return 'admin';
+  if (path === '/b2b') return 'b2b';
+  if (path === '/docs') return 'api-docs';
+  if (path === '/portal' || path === '/wallet') return 'wallet';
+  if (path === '/services') return 'services';
+  if (path === '/about') return 'about';
+  const hash = location.hash.replace('#', '');
+  return hash || 'home';
+}
+
+function esc(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 const state = {
   lang: 'en',
-  route: location.hash.replace('#', '') || 'home',
+  route: resolveRouteFromLocation(),
+  adminTab: 'overview',
+  adminRequires2fa: false,
+  pending2faSetup: null,
   token: sessionStorage.getItem('abspay_jwt') || '',
   user: null,
   ws: null
@@ -63,7 +97,11 @@ async function api(path, opts = {}) {
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
   const res = await fetch(path, { ...opts, headers });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 
@@ -148,26 +186,70 @@ async function renderHome() {
           </div>
         </div>
         <div class="card" style="color:var(--text);">
-          <h3>Quick Customer OTP Access</h3>
-          <p class="stat-label">Centralized Hostinger VPS 6-digit OTP (Indian DLT SMS or Hostinger SMTP)</p>
-          <div class="form-group">
-            <label>Channel</label>
-            <select id="homeOtpChannel">
-              <option value="sms">Mobile SMS (DLT)</option>
-              <option value="email">Email (Hostinger SMTP)</option>
-            </select>
+          <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
+            <button id="tabSignInBtn" class="btn btn-primary btn-sm" onclick="switchAuthCard('signin')">Sign In</button>
+            <button id="tabSignUpBtn" class="btn btn-outline btn-sm" onclick="switchAuthCard('signup')">Sign Up</button>
+            <button id="tabOtpBtn" class="btn btn-outline btn-sm" onclick="switchAuthCard('otp')">OTP Login</button>
           </div>
-          <div class="form-group">
-            <label>Mobile Number or Email</label>
-            <input id="homeOtpRecipient" placeholder="9876543210 or name@domain.com" />
-          </div>
-          <button class="btn btn-primary" style="width:100%" onclick="sendOtpFlow('homeOtpChannel','homeOtpRecipient')">Send 6-Digit OTP</button>
-          <div id="otpVerifyBox" class="hidden" style="margin-top:14px;">
+
+          <div id="authSignInPane">
+            <h3>Customer Sign In</h3>
+            <p class="stat-label">Sign in with your Mobile Number or Email ID and Password.</p>
             <div class="form-group">
-              <label>Enter 6-Digit OTP</label>
-              <input id="homeOtpCode" maxlength="6" placeholder="123456" />
+              <label>Mobile Number or Email ID</label>
+              <input id="loginIdentifier" placeholder="9876543210 or name@domain.com" />
             </div>
-            <button class="btn btn-primary" style="width:100%" onclick="verifyOtpFlow('homeOtpChannel','homeOtpRecipient','homeOtpCode')">Verify & Sign In</button>
+            <div class="form-group">
+              <label>Password</label>
+              <input id="loginPassword" type="password" placeholder="Enter your password" />
+            </div>
+            <button class="btn btn-primary" style="width:100%" onclick="passwordLoginFlow()">Sign In</button>
+          </div>
+
+          <div id="authSignUpPane" class="hidden">
+            <h3>Create ABSPAY Account</h3>
+            <p class="stat-label">Sign up with Name, Mobile Number, Email ID, and Password.</p>
+            <div class="form-group">
+              <label>Full Name</label>
+              <input id="signupName" placeholder="Enter your full name" />
+            </div>
+            <div class="form-group">
+              <label>Mobile Number</label>
+              <input id="signupMobile" placeholder="10-digit mobile number" />
+            </div>
+            <div class="form-group">
+              <label>Email ID</label>
+              <input id="signupEmail" type="email" placeholder="name@domain.com" />
+            </div>
+            <div class="form-group">
+              <label>Password (min 8 chars)</label>
+              <input id="signupPassword" type="password" placeholder="Create a strong password" />
+            </div>
+            <button class="btn btn-primary" style="width:100%" onclick="registerUserFlow()">Create Account</button>
+          </div>
+
+          <div id="authOtpPane" class="hidden">
+            <h3>Quick Customer OTP Access</h3>
+            <p class="stat-label">Centralized Hostinger VPS 6-digit OTP (Indian DLT SMS or Hostinger SMTP)</p>
+            <div class="form-group">
+              <label>Channel</label>
+              <select id="homeOtpChannel">
+                <option value="sms">Mobile SMS (DLT)</option>
+                <option value="email">Email (Hostinger SMTP)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Mobile Number or Email</label>
+              <input id="homeOtpRecipient" placeholder="9876543210 or name@domain.com" />
+            </div>
+            <button class="btn btn-primary" style="width:100%" onclick="sendOtpFlow('homeOtpChannel','homeOtpRecipient')">Send 6-Digit OTP</button>
+            <div id="otpVerifyBox" class="hidden" style="margin-top:14px;">
+              <div class="form-group">
+                <label>Enter 6-Digit OTP</label>
+                <input id="homeOtpCode" maxlength="6" placeholder="123456" />
+              </div>
+              <button class="btn btn-primary" style="width:100%" onclick="verifyOtpFlow('homeOtpChannel','homeOtpRecipient','homeOtpCode')">Verify & Sign In</button>
+            </div>
           </div>
         </div>
       </div>
@@ -418,83 +500,567 @@ async function renderAdmin() {
   if (!state.token || !['super_admin', 'company_admin'].includes(state.user?.role)) {
     return `
       <section class="section">
-        <div class="container" style="max-width:480px;">
-          <div class="card">
-            <h2>Master Admin Login (2FA)</h2>
-            <p class="stat-label">Requires Argon2id password + Authenticator TOTP code.</p>
-            <div class="form-group"><label>Admin Email</label><input id="admEmail" type="email" /></div>
-            <div class="form-group"><label>Password</label><input id="admPass" type="password" /></div>
-            <div class="form-group"><label>2FA TOTP Code</label><input id="admTotp" maxlength="6" placeholder="6-digit code" /></div>
-            <button class="btn btn-primary" style="width:100%" onclick="adminLogin()">Authenticate to Master Panel</button>
+        <div class="container">
+          <div class="card admin-login-card">
+            <span class="badge" style="background:#e8f0ff;color:var(--royal);border-color:#bfdbfe;">ABSPAY Master Control • www.abspay.tech/admin</span>
+            <h2>Master Admin Sign In</h2>
+            <p class="stat-label">Authenticate using your Hostinger VPS Super Admin email & Argon2id password${state.adminRequires2fa ? ' + 6-digit Authenticator TOTP code' : ''}.</p>
+            <div class="form-group">
+              <label>Admin Login ID (Email)</label>
+              <input id="admEmail" type="email" autocomplete="username" placeholder="admin@abspay.tech" />
+            </div>
+            <div class="form-group">
+              <label>Password</label>
+              <input id="admPass" type="password" autocomplete="current-password" placeholder="Enter admin password" />
+            </div>
+            <div id="admTotpGroup" class="form-group ${state.adminRequires2fa ? '' : 'hidden'}">
+              <label>2FA Authenticator Code (6 digits)</label>
+              <input id="admTotp" maxlength="6" inputmode="numeric" placeholder="123456" />
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+              <button type="button" class="btn btn-outline btn-sm" onclick="toggleAdminTotpField()">
+                ${state.adminRequires2fa ? 'Hide 2FA Code' : 'Have 2FA TOTP Code?'}
+              </button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="navigate('home')">Back to Website</button>
+            </div>
+            <button class="btn btn-primary" style="width:100%" onclick="adminLogin()">Sign In to Master Admin Panel</button>
           </div>
         </div>
       </section>
     `;
   }
 
-  const [ov, providers, companies, clients, settings] = await Promise.all([
+  const [
+    ov, customersRes, companiesRes, distRes, retRes,
+    clientsRes, providersRes, txnsRes, settlementsRes,
+    refundsRes, commissionsRes, offersRes, ticketsRes,
+    settingsRes, auditRes, apiLogsRes
+  ] = await Promise.all([
     api('/api/v1/admin/overview'),
-    api('/api/v1/admin/providers'),
+    api('/api/v1/admin/customers'),
     api('/api/v1/admin/companies'),
+    api('/api/v1/admin/distributors'),
+    api('/api/v1/admin/retailers'),
     api('/api/v1/admin/api-clients'),
-    api('/api/v1/admin/settings')
+    api('/api/v1/admin/providers'),
+    api('/api/v1/admin/transactions'),
+    api('/api/v1/admin/settlements'),
+    api('/api/v1/admin/refunds'),
+    api('/api/v1/admin/commissions'),
+    api('/api/v1/admin/offers'),
+    api('/api/v1/admin/tickets'),
+    api('/api/v1/admin/settings'),
+    api('/api/v1/admin/audit-logs'),
+    api('/api/v1/admin/api-logs')
   ]);
+
   const m = ov.metrics;
+  const tab = state.adminTab || 'overview';
+  const tabs = [
+    ['overview', 'Overview'],
+    ['users', `Users & B2B (${customersRes.customers.length})`],
+    ['api', `Master API & Gateways (${clientsRes.apiClients.length})`],
+    ['finance', `Txns, Settlements & Rules (${txnsRes.transactions.length})`],
+    ['growth', `Offers, Tickets & FCM (${ticketsRes.tickets.length})`],
+    ['settings', 'Settings, 2FA & Logs']
+  ];
 
-  return `
-    <section class="section">
-      <div class="container">
-        <h2>ABSPAY Master Admin Control Center</h2>
-        <div class="grid-4" style="margin:16px 0;">
-          <div class="card"><div class="stat-label">Total Users</div><div class="stat-value">${m.totalCustomers}</div></div>
-          <div class="card"><div class="stat-label">Wallet Float</div><div class="stat-value">₹${(m.totalWalletFloatPaise/100).toFixed(2)}</div></div>
-          <div class="card"><div class="stat-label">Total Transactions</div><div class="stat-value">${m.totalTransactions}</div></div>
-          <div class="card"><div class="stat-label">24h Master API Calls</div><div class="stat-value">${m.apiCalls24h}</div></div>
+  let tabBody = '';
+
+  if (tab === 'overview') {
+    tabBody = `
+      ${!state.user?.totpEnabled ? `
+        <div class="alert-banner">
+          <strong>Security Recommendation:</strong> Two-Factor Authentication (TOTP) is currently off for this admin account.
+          <button class="btn btn-outline btn-sm" style="margin-left:8px;" onclick="setAdminTab('settings')">Enable 2FA Now</button>
         </div>
+      ` : ''}
+      <div class="grid-4" style="margin-bottom:20px;">
+        <div class="card"><div class="stat-label">Total Accounts</div><div class="stat-value">${m.totalCustomers}</div></div>
+        <div class="card"><div class="stat-label">Total Wallet Float</div><div class="stat-value">₹${(m.totalWalletFloatPaise / 100).toFixed(2)}</div></div>
+        <div class="card"><div class="stat-label">Total Transactions</div><div class="stat-value">${m.totalTransactions}</div><div class="stat-label">Success Vol: ₹${(m.successfulVolumePaise / 100).toFixed(2)}</div></div>
+        <div class="card"><div class="stat-label">24h Master API Calls</div><div class="stat-value">${m.apiCalls24h}</div></div>
+        <div class="card"><div class="stat-label">B2B Companies</div><div class="stat-value">${m.totalCompanies}</div><div class="stat-label">Pending Approval: ${m.pendingCompanies}</div></div>
+        <div class="card"><div class="stat-label">Distributors</div><div class="stat-value">${m.totalDistributors}</div></div>
+        <div class="card"><div class="stat-label">Retailers</div><div class="stat-value">${m.totalRetailers}</div></div>
+        <div class="card"><div class="stat-label">Pending Settlements / Refunds</div><div class="stat-value">${m.pendingSettlements} / ${m.pendingRefunds}</div></div>
+      </div>
 
-        <div class="grid-2">
-          <div class="card">
-            <h3>Companies & B2B Approvals</h3>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Pending B2B Company Approvals</h3>
+          <div class="table-wrap">
             <table>
-              <thead><tr><th>Company</th><th>Status</th><th>Action</th></tr></thead>
+              <thead><tr><th>Company</th><th>Owner</th><th>Status</th><th>Action</th></tr></thead>
               <tbody>
-                ${companies.companies.map(c => `
+                ${companiesRes.companies.slice(0, 8).map((c) => `
                   <tr>
-                    <td>${c.company_name}</td>
-                    <td>${c.approval_status}</td>
-                    <td><button class="btn btn-primary btn-sm" onclick="approveCompany('${c.id}')">Approve</button></td>
+                    <td><strong>${esc(c.company_name)}</strong><div class="stat-label">${esc(c.gstin || 'No GSTIN')}</div></td>
+                    <td>${esc(c.owner_name)}<div class="stat-label">${esc(c.owner_email || c.owner_mobile || '')}</div></td>
+                    <td><span class="pill pill-${c.approval_status === 'approved' ? 'success' : c.approval_status === 'suspended' ? 'failed' : 'pending'}">${esc(c.approval_status)}</span></td>
+                    <td>
+                      ${c.approval_status !== 'approved' ? `<button class="btn btn-primary btn-sm" onclick="updateCompanyStatus('${esc(c.id)}','approved')">Approve</button>` : `<button class="btn btn-outline btn-sm" onclick="updateCompanyStatus('${esc(c.id)}','suspended')">Suspend</button>`}
+                    </td>
                   </tr>
-                `).join('') || '<tr><td colspan="3">No companies registered</td></tr>'}
+                `).join('') || '<tr><td colspan="4">No companies registered yet.</td></tr>'}
               </tbody>
             </table>
           </div>
-
-          <div class="card">
-            <h3>FCM Push Broadcast</h3>
-            <div class="form-group"><label>Announcement Title</label><input id="fcmTitle" placeholder="System Notice" /></div>
-            <div class="form-group"><label>Message</label><textarea id="fcmBody" rows="2"></textarea></div>
-            <button class="btn btn-primary btn-sm" onclick="broadcastFcm()">Send via Firebase FCM</button>
-          </div>
         </div>
 
-        <div class="card" style="margin-top:20px;">
-          <h3>Upstream Providers & Gateways (${providers.providers.length})</h3>
+        <div class="card">
+          <h3>Recent Platform Transactions</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Ref ID</th><th>User</th><th>Type</th><th>Amount</th><th>Status</th></tr></thead>
+              <tbody>
+                ${txnsRes.transactions.slice(0, 8).map((t) => `
+                  <tr>
+                    <td class="mono">${esc(t.reference_id)}</td>
+                    <td>${esc(t.full_name)}</td>
+                    <td>${esc(t.txn_type)}</td>
+                    <td>₹${(Number(t.amount_paise) / 100).toFixed(2)}</td>
+                    <td><span class="pill pill-${t.status === 'success' ? 'success' : t.status === 'failed' || t.status === 'refunded' ? 'failed' : 'pending'}">${esc(t.status)}</span></td>
+                  </tr>
+                `).join('') || '<tr><td colspan="5">No transactions recorded yet.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (tab === 'users') {
+    tabBody = `
+      <div class="card" style="margin-bottom:20px;">
+        <h3>Customers & Role Management</h3>
+        <div class="table-wrap">
           <table>
-            <thead><tr><th>Code</th><th>Category</th><th>Sandbox</th><th>Active</th></tr></thead>
+            <thead><tr><th>Name</th><th>Mobile / Email</th><th>Wallet</th><th>Role</th><th>KYC</th><th>Status</th><th>Save</th></tr></thead>
             <tbody>
-              ${providers.providers.map(p => `
-                <tr><td class="mono">${p.provider_code}</td><td>${p.category}</td><td>${p.is_sandbox}</td><td>${p.is_active}</td></tr>
+              ${customersRes.customers.map((u) => `
+                <tr>
+                  <td><strong>${esc(u.full_name || 'User')}</strong></td>
+                  <td>${esc(u.mobile || '-')}<div class="stat-label">${esc(u.email || '-')}</div></td>
+                  <td>₹${(Number(u.wallet_balance_paise) / 100).toFixed(2)}</td>
+                  <td>
+                    <select id="custRole_${esc(u.id)}" class="inline-input">
+                      ${['customer', 'retailer', 'distributor', 'company_admin', 'super_admin'].map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}
+                    </select>
+                  </td>
+                  <td>
+                    <select id="custKyc_${esc(u.id)}" class="inline-input">
+                      ${['pending', 'submitted', 'verified', 'rejected'].map((k) => `<option value="${k}" ${u.kyc_status === k ? 'selected' : ''}>${k}</option>`).join('')}
+                    </select>
+                  </td>
+                  <td>
+                    <select id="custActive_${esc(u.id)}" class="inline-input">
+                      <option value="true" ${u.is_active ? 'selected' : ''}>Active</option>
+                      <option value="false" ${!u.is_active ? 'selected' : ''}>Suspended</option>
+                    </select>
+                  </td>
+                  <td><button class="btn btn-primary btn-sm" onclick="saveCustomerAdmin('${esc(u.id)}')">Save</button></td>
+                </tr>
               `).join('')}
             </tbody>
           </table>
         </div>
+      </div>
 
-        <div class="card" style="margin-top:20px;">
-          <h3>Master API Clients (${clients.apiClients.length}) & System Settings (${settings.settings.length})</h3>
-          <ul>
-            ${clients.apiClients.map(c => `<li>${c.company_name} — <code class="mono">${c.client_id}</code> (${c.status}) <button class="btn btn-outline btn-sm" onclick="activateApiClient('${c.id}')">Activate Live</button></li>`).join('')}
+      <div class="grid-2">
+        <div class="card">
+          <h3>Distributors (${distRes.distributors.length})</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Name</th><th>Territory</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody>
+                ${distRes.distributors.map((d) => `
+                  <tr>
+                    <td>${esc(d.full_name)}<div class="stat-label">${esc(d.mobile || d.email || '')}</div></td>
+                    <td>${esc(d.territory)}</td>
+                    <td><span class="pill pill-${d.status === 'active' ? 'success' : 'pending'}">${esc(d.status)}</span></td>
+                    <td>
+                      <button class="btn btn-outline btn-sm" onclick="updatePartnerStatus('distributors','${esc(d.id)}','${d.status === 'active' ? 'suspended' : 'active'}')">
+                        ${d.status === 'active' ? 'Suspend' : 'Activate'}
+                      </button>
+                    </td>
+                  </tr>
+                `).join('') || '<tr><td colspan="4">No distributors yet.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Retailers (${retRes.retailers.length})</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Shop & Owner</th><th>Location</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody>
+                ${retRes.retailers.map((r) => `
+                  <tr>
+                    <td><strong>${esc(r.shop_name)}</strong><div class="stat-label">${esc(r.full_name)}</div></td>
+                    <td>${esc(r.city || '-')} ${esc(r.state || '')}</td>
+                    <td><span class="pill pill-${r.status === 'active' ? 'success' : 'pending'}">${esc(r.status)}</span></td>
+                    <td>
+                      <button class="btn btn-outline btn-sm" onclick="updatePartnerStatus('retailers','${esc(r.id)}','${r.status === 'active' ? 'suspended' : 'active'}')">
+                        ${r.status === 'active' ? 'Suspend' : 'Activate'}
+                      </button>
+                    </td>
+                  </tr>
+                `).join('') || '<tr><td colspan="4">No retailers yet.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (tab === 'api') {
+    tabBody = `
+      <div class="card" style="margin-bottom:20px;">
+        <h3>Master Recharge API Clients (${clientsRes.apiClients.length})</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Company / Client</th><th>Client ID</th><th>Rate/min</th><th>Status</th><th>Live</th><th>Save</th></tr></thead>
+            <tbody>
+              ${clientsRes.apiClients.map((c) => `
+                <tr>
+                  <td><strong>${esc(c.client_name)}</strong><div class="stat-label">${esc(c.company_name)}</div></td>
+                  <td class="mono">${esc(c.client_id)}</td>
+                  <td><input id="apiRate_${esc(c.id)}" class="inline-input" type="number" style="width:78px" value="${Number(c.rate_limit_per_min)}" /></td>
+                  <td>
+                    <select id="apiStatus_${esc(c.id)}" class="inline-input">
+                      ${['pending', 'active', 'suspended', 'revoked'].map((s) => `<option value="${s}" ${c.status === s ? 'selected' : ''}>${s}</option>`).join('')}
+                    </select>
+                  </td>
+                  <td>
+                    <select id="apiLive_${esc(c.id)}" class="inline-input">
+                      <option value="false" ${!c.live_enabled ? 'selected' : ''}>Sandbox Only</option>
+                      <option value="true" ${c.live_enabled ? 'selected' : ''}>Live Enabled</option>
+                    </select>
+                  </td>
+                  <td><button class="btn btn-primary btn-sm" onclick="saveApiClient('${esc(c.id)}')">Save</button></td>
+                </tr>
+              `).join('') || '<tr><td colspan="6">No API clients generated yet.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Upstream Providers, Payment Gateways, DLT SMS & SMTP (${providersRes.providers.length})</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Provider</th><th>Category</th><th>Base URL</th><th>Mode</th><th>State</th><th>Save</th></tr></thead>
+            <tbody>
+              ${providersRes.providers.map((p) => `
+                <tr>
+                  <td><strong>${esc(p.provider_name)}</strong><div class="mono stat-label">${esc(p.provider_code)}</div></td>
+                  <td>${esc(p.category)}</td>
+                  <td><input id="provUrl_${esc(p.provider_code)}" class="inline-input" style="min-width:220px;width:100%;" value="${esc(p.base_url)}" /></td>
+                  <td>
+                    <select id="provSandbox_${esc(p.provider_code)}" class="inline-input">
+                      <option value="true" ${p.is_sandbox ? 'selected' : ''}>Sandbox</option>
+                      <option value="false" ${!p.is_sandbox ? 'selected' : ''}>Production</option>
+                    </select>
+                  </td>
+                  <td>
+                    <select id="provActive_${esc(p.provider_code)}" class="inline-input">
+                      <option value="true" ${p.is_active ? 'selected' : ''}>Active</option>
+                      <option value="false" ${!p.is_active ? 'selected' : ''}>Disabled</option>
+                    </select>
+                  </td>
+                  <td><button class="btn btn-primary btn-sm" onclick="saveProvider('${esc(p.provider_code)}')">Save</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  } else if (tab === 'finance') {
+    tabBody = `
+      <div class="card" style="margin-bottom:20px;">
+        <h3>All Transactions & Refund Controls</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Ref ID</th><th>Customer</th><th>Type</th><th>Amount</th><th>Status</th><th>Date</th><th>Action</th></tr></thead>
+            <tbody>
+              ${txnsRes.transactions.map((t) => `
+                <tr>
+                  <td class="mono">${esc(t.reference_id)}</td>
+                  <td>${esc(t.full_name)}<div class="stat-label">${esc(t.mobile || '')}</div></td>
+                  <td>${esc(t.txn_type)}</td>
+                  <td>₹${(Number(t.amount_paise) / 100).toFixed(2)}</td>
+                  <td><span class="pill pill-${t.status === 'success' ? 'success' : t.status === 'failed' || t.status === 'refunded' ? 'failed' : 'pending'}">${esc(t.status)}</span></td>
+                  <td>${new Date(t.created_at).toLocaleString()}</td>
+                  <td>
+                    ${t.status !== 'refunded' && t.txn_type !== 'wallet_topup' ? `<button class="btn btn-danger btn-sm" onclick="processRefund('${esc(t.id)}')">Refund</button>` : '<span class="stat-label">-</span>'}
+                  </td>
+                </tr>
+              `).join('') || '<tr><td colspan="7">No transactions found.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-bottom:20px;">
+        <div class="card">
+          <h3>B2B Bank Settlements (${settlementsRes.settlements.length})</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Partner</th><th>Bank / IFSC</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody>
+                ${settlementsRes.settlements.map((s) => `
+                  <tr>
+                    <td>${esc(s.full_name)}<div class="stat-label">${esc(s.company_name || '')}</div></td>
+                    <td class="mono">${esc(s.bank_account_masked)} / ${esc(s.ifsc_code)}</td>
+                    <td>₹${(Number(s.amount_paise) / 100).toFixed(2)}</td>
+                    <td><span class="pill pill-${s.status === 'settled' ? 'success' : s.status === 'rejected' || s.status === 'failed' ? 'failed' : 'pending'}">${esc(s.status)}</span></td>
+                    <td>
+                      ${s.status === 'requested' ? `
+                        <input id="utr_${esc(s.id)}" class="inline-input" placeholder="UTR Ref" style="width:100px;margin-bottom:4px;" />
+                        <button class="btn btn-success btn-sm" onclick="processSettlement('${esc(s.id)}','settled')">Settle</button>
+                        <button class="btn btn-danger btn-sm" onclick="processSettlement('${esc(s.id)}','rejected')">Reject</button>
+                      ` : `<span class="mono stat-label">${esc(s.utr_number || '-')}</span>`}
+                    </td>
+                  </tr>
+                `).join('') || '<tr><td colspan="5">No settlement requests.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Create Commission / Surcharge Rule</h3>
+          <div class="form-group"><label>Rule Name</label><input id="commRuleName" placeholder="Retailer Jio Prepaid 2.5%" /></div>
+          <div class="grid-2">
+            <div class="form-group">
+              <label>Target Role</label>
+              <select id="commTargetRole">
+                <option value="retailer">Retailer</option>
+                <option value="distributor">Distributor</option>
+                <option value="api_client">Master API Client</option>
+                <option value="customer">Customer Cashback</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Service Type</label>
+              <select id="commServiceType">
+                <option value="mobile_recharge">Mobile Recharge</option>
+                <option value="dth_recharge">DTH Recharge</option>
+                <option value="bill_payment">BBPS Bill Payment</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid-3">
+            <div class="form-group"><label>Operator Code</label><input id="commOperator" value="ALL" /></div>
+            <div class="form-group">
+              <label>Mode</label>
+              <select id="commMode">
+                <option value="percent">Percent (%)</option>
+                <option value="flat">Flat (₹)</option>
+              </select>
+            </div>
+            <div class="form-group"><label>Rate Value</label><input id="commRate" type="number" step="0.01" placeholder="2.50" /></div>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="createCommissionRule()">Add Commission Rule</button>
+          <div class="table-wrap" style="margin-top:14px;">
+            <table>
+              <thead><tr><th>Rule</th><th>Role</th><th>Service</th><th>Rate</th></tr></thead>
+              <tbody>
+                ${commissionsRes.commissions.map((c) => `
+                  <tr><td>${esc(c.rule_name)}</td><td>${esc(c.target_role)}</td><td>${esc(c.service_type)} (${esc(c.operator_code)})</td><td>${esc(c.rate_value)} (${esc(c.commission_mode)})</td></tr>
+                `).join('') || '<tr><td colspan="4">No commission rules configured yet.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Processed Refunds (${refundsRes.refunds.length})</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Txn Ref</th><th>User</th><th>Amount</th><th>Reason</th><th>Status</th><th>Processed At</th></tr></thead>
+            <tbody>
+              ${refundsRes.refunds.map((r) => `
+                <tr>
+                  <td class="mono">${esc(r.reference_id)}</td>
+                  <td>${esc(r.full_name)}</td>
+                  <td>₹${(Number(r.amount_paise) / 100).toFixed(2)}</td>
+                  <td>${esc(r.reason)}</td>
+                  <td>${esc(r.status)}</td>
+                  <td>${r.processed_at ? new Date(r.processed_at).toLocaleString() : '-'}</td>
+                </tr>
+              `).join('') || '<tr><td colspan="6">No refunds issued.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  } else if (tab === 'growth') {
+    tabBody = `
+      <div class="grid-2" style="margin-bottom:20px;">
+        <div class="card">
+          <h3>Firebase FCM Push Broadcast</h3>
+          <p class="stat-label">Dispatches push notifications via Hostinger VPS Firebase Admin SDK (FCM only).</p>
+          <div class="form-group"><label>Announcement Title</label><input id="fcmTitle" placeholder="System Notice" /></div>
+          <div class="form-group"><label>Message</label><textarea id="fcmBody" rows="3" placeholder="Enter push message for ABSPAY users"></textarea></div>
+          <button class="btn btn-primary btn-sm" onclick="broadcastFcm()">Send via Firebase FCM</button>
+        </div>
+
+        <div class="card">
+          <h3>Create Cashback / Promo Offer</h3>
+          <div class="grid-2">
+            <div class="form-group"><label>Promo Code</label><input id="offerCode" placeholder="ABSFIRST" /></div>
+            <div class="form-group"><label>Cashback %</label><input id="offerPct" type="number" step="0.5" value="2.0" /></div>
+          </div>
+          <div class="form-group"><label>Offer Title</label><input id="offerTitle" placeholder="Flat 2% Cashback on Prepaid Recharge" /></div>
+          <div class="form-group"><label>Description</label><input id="offerDesc" placeholder="Valid on minimum ₹199 recharge" /></div>
+          <button class="btn btn-primary btn-sm" onclick="createOfferAdmin()">Publish Offer</button>
+          <ul style="margin-top:12px;">
+            ${offersRes.offers.map((o) => `
+              <li><strong>${esc(o.code)}</strong> — ${esc(o.title)} (${o.is_active ? 'Active' : 'Disabled'})
+                <button class="btn btn-outline btn-sm" onclick="toggleOfferAdmin('${esc(o.id)}', ${!o.is_active})">${o.is_active ? 'Disable' : 'Enable'}</button>
+              </li>
+            `).join('') || '<li class="stat-label">No offers created yet.</li>'}
           </ul>
         </div>
+      </div>
+
+      <div class="card">
+        <h3>Customer Support Tickets (${ticketsRes.tickets.length})</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Ticket #</th><th>User</th><th>Subject & Message</th><th>Status</th><th>Admin Reply</th><th>Save</th></tr></thead>
+            <tbody>
+              ${ticketsRes.tickets.map((t) => `
+                <tr>
+                  <td class="mono">${esc(t.ticket_number)}</td>
+                  <td>${esc(t.full_name)}<div class="stat-label">${esc(t.mobile || t.email || '')}</div></td>
+                  <td><strong>${esc(t.subject)}</strong><div class="stat-label">${esc(t.message)}</div></td>
+                  <td>
+                    <select id="tktStatus_${esc(t.id)}" class="inline-input">
+                      ${['open', 'in_progress', 'resolved', 'closed'].map((s) => `<option value="${s}" ${t.status === s ? 'selected' : ''}>${s}</option>`).join('')}
+                    </select>
+                  </td>
+                  <td><input id="tktReply_${esc(t.id)}" class="inline-input" style="min-width:180px" value="${esc(t.admin_reply || '')}" placeholder="Reply to customer" /></td>
+                  <td><button class="btn btn-primary btn-sm" onclick="updateTicketAdmin('${esc(t.id)}')">Update</button></td>
+                </tr>
+              `).join('') || '<tr><td colspan="6">No support tickets.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  } else if (tab === 'settings') {
+    tabBody = `
+      <div class="grid-2" style="margin-bottom:20px;">
+        <div class="card">
+          <h3>Two-Factor Authentication (TOTP)</h3>
+          <p class="stat-label">Status: <strong>${state.user?.totpEnabled ? '2FA Enabled' : 'Not Enrolled'}</strong></p>
+          ${!state.user?.totpEnabled ? `
+            <button class="btn btn-primary btn-sm" onclick="setupAdmin2fa()">Generate Authenticator Secret</button>
+            ${state.pending2faSetup ? `
+              <div style="margin-top:12px;">
+                <div class="stat-label">Add this Base32 Secret to Google Authenticator / Authy:</div>
+                <pre>${esc(state.pending2faSetup.secret)}\n\n${esc(state.pending2faSetup.otpauthUrl)}</pre>
+                <div class="form-group"><label>Verify 6-digit Code</label><input id="enable2faCode" maxlength="6" placeholder="123456" /></div>
+                <button class="btn btn-success btn-sm" onclick="enableAdmin2fa()">Verify & Enable 2FA</button>
+              </div>
+            ` : ''}
+          ` : `
+            <div class="form-group"><label>Current Password (to disable 2FA)</label><input id="disable2faPass" type="password" /></div>
+            <button class="btn btn-danger btn-sm" onclick="disableAdmin2fa()">Disable 2FA</button>
+          `}
+        </div>
+
+        <div class="card">
+          <h3>Change Master Admin Password</h3>
+          <div class="form-group"><label>Current Password</label><input id="admCurrPass" type="password" /></div>
+          <div class="form-group"><label>New Password (min 8 chars)</label><input id="admNewPass" type="password" /></div>
+          <button class="btn btn-primary btn-sm" onclick="changeAdminPassword()">Update Admin Password</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:20px;">
+        <h3>Centralized System Settings (PostgreSQL)</h3>
+        <div class="grid-2">
+          ${settingsRes.settings.map((s) => `
+            <div class="card" style="box-shadow:none;">
+              <h4>${esc(s.setting_key)} <span class="stat-label">(${esc(s.category)})</span></h4>
+              <textarea id="settingJson_${esc(s.setting_key)}" class="mono" rows="5" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--border);font-size:12px;">${esc(JSON.stringify(s.setting_value, null, 2))}</textarea>
+              <button class="btn btn-primary btn-sm" style="margin-top:8px;" onclick="saveSystemSetting('${esc(s.setting_key)}','${esc(s.category)}')">Save ${esc(s.setting_key)}</button>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>Security Audit Logs (Latest 25)</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Action</th><th>Resource</th><th>IP</th><th>Time</th></tr></thead>
+              <tbody>
+                ${auditRes.auditLogs.slice(0, 25).map((a) => `
+                  <tr>
+                    <td><strong>${esc(a.action)}</strong><div class="stat-label">${esc(a.actor_role || '')}</div></td>
+                    <td class="mono">${esc(a.resource_type)}</td>
+                    <td class="mono">${esc(a.ip_address || '-')}</td>
+                    <td>${new Date(a.created_at).toLocaleString()}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Master API Request Logs (Latest 25)</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Endpoint</th><th>Client</th><th>Status</th><th>Latency</th></tr></thead>
+              <tbody>
+                ${apiLogsRes.apiLogs.slice(0, 25).map((l) => `
+                  <tr>
+                    <td class="mono">${esc(l.http_method)} ${esc(l.endpoint)}</td>
+                    <td>${esc(l.client_name || l.client_id || '-')}</td>
+                    <td>${l.status_code}</td>
+                    <td>${l.latency_ms}ms</td>
+                  </tr>
+                `).join('') || '<tr><td colspan="4">No Master API requests yet.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <section class="section">
+      <div class="container">
+        <div class="admin-header">
+          <div>
+            <span class="badge" style="background:#e8f0ff;color:var(--royal);border-color:#bfdbfe;margin-bottom:6px;">
+              https://www.abspay.tech/admin • ${esc(state.user?.email || '')} (${esc(state.user?.role)})
+            </span>
+            <h2>ABSPAY Master Admin Control Center</h2>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-outline btn-sm" onclick="render()">Refresh Data</button>
+            <button class="btn btn-danger btn-sm" onclick="adminLogout()">Sign Out</button>
+          </div>
+        </div>
+
+        <div class="admin-tabs">
+          ${tabs.map(([id, label]) => `
+            <button class="admin-tab ${tab === id ? 'active' : ''}" onclick="setAdminTab('${id}')">${label}</button>
+          `).join('')}
+        </div>
+
+        ${tabBody}
       </div>
     </section>
   `;
@@ -545,8 +1111,67 @@ async function render() {
 
 window.navigate = (route) => {
   state.route = route;
-  location.hash = route;
+  const targetPath = ROUTE_PATHS[route] || '/';
+  if (location.pathname !== targetPath) {
+    history.pushState({ route }, '', targetPath);
+  }
   render();
+};
+
+window.switchAuthCard = (tab) => {
+  ['signin', 'signup', 'otp'].forEach((t) => {
+    const pane = document.getElementById(t === 'signin' ? 'authSignInPane' : t === 'signup' ? 'authSignUpPane' : 'authOtpPane');
+    const btn = document.getElementById(t === 'signin' ? 'tabSignInBtn' : t === 'signup' ? 'tabSignUpBtn' : 'tabOtpBtn');
+    if (pane) pane.classList.toggle('hidden', t !== tab);
+    if (btn) btn.className = t === tab ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm';
+  });
+};
+
+window.registerUserFlow = async () => {
+  try {
+    const fullName = document.getElementById('signupName').value;
+    const mobile = document.getElementById('signupMobile').value;
+    const email = document.getElementById('signupEmail').value;
+    const password = document.getElementById('signupPassword').value;
+    const data = await api('/api/v1/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        fullName, mobile, email, password,
+        preferredLanguage: state.lang,
+        platform: 'web',
+        deviceId: 'web-browser',
+        deviceName: navigator.userAgent.slice(0, 60)
+      })
+    });
+    state.token = data.token;
+    state.user = data.user;
+    sessionStorage.setItem('abspay_jwt', data.token);
+    connectWebSocket();
+    showToast('Account created successfully');
+    navigate('wallet');
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.passwordLoginFlow = async () => {
+  try {
+    const identifier = document.getElementById('loginIdentifier').value;
+    const password = document.getElementById('loginPassword').value;
+    const data = await api('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        identifier, password,
+        platform: 'web',
+        deviceId: 'web-browser',
+        deviceName: navigator.userAgent.slice(0, 60)
+      })
+    });
+    state.token = data.token;
+    state.user = data.user;
+    sessionStorage.setItem('abspay_jwt', data.token);
+    connectWebSocket();
+    showToast('Signed in successfully');
+    navigate('wallet');
+  } catch (e) { showToast(e.message, true); }
 };
 
 window.sendOtpFlow = async (chId, recId) => {
@@ -679,24 +1304,94 @@ window.requestSettlement = async () => {
   } catch (e) { showToast(e.message, true); }
 };
 
+window.toggleAdminTotpField = () => {
+  state.adminRequires2fa = !state.adminRequires2fa;
+  const grp = document.getElementById('admTotpGroup');
+  if (grp) grp.classList.toggle('hidden', !state.adminRequires2fa);
+  render();
+};
+
+window.setAdminTab = (tab) => {
+  state.adminTab = tab;
+  render();
+};
+
 window.adminLogin = async () => {
   try {
-    const email = document.getElementById('admEmail').value;
+    const email = document.getElementById('admEmail').value.trim();
     const password = document.getElementById('admPass').value;
-    const totpCode = document.getElementById('admTotp').value;
-    const res = await api('/api/v1/auth/admin/login', { method: 'POST', body: JSON.stringify({ email, password, totpCode }) });
+    const totpEl = document.getElementById('admTotp');
+    const totpCode = totpEl ? totpEl.value.trim() : '';
+    const res = await api('/api/v1/auth/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password, totpCode: totpCode || undefined })
+    });
     state.token = res.token;
     state.user = res.user;
+    state.adminRequires2fa = false;
     sessionStorage.setItem('abspay_jwt', res.token);
     connectWebSocket();
+    showToast('Authenticated to ABSPAY Master Admin');
+    render();
+  } catch (e) {
+    if (e.data?.requires2fa) {
+      state.adminRequires2fa = true;
+      const grp = document.getElementById('admTotpGroup');
+      if (grp) grp.classList.remove('hidden');
+    }
+    showToast(e.message, true);
+  }
+};
+
+window.adminLogout = async () => {
+  await api('/api/v1/auth/logout', { method: 'POST' }).catch(() => {});
+  state.token = '';
+  state.user = null;
+  state.pending2faSetup = null;
+  sessionStorage.removeItem('abspay_jwt');
+  if (state.ws) state.ws.close();
+  render();
+};
+
+window.updateCompanyStatus = async (id, approvalStatus) => {
+  try {
+    await api(`/api/v1/admin/companies/${id}`, { method: 'PATCH', body: JSON.stringify({ approvalStatus }) });
+    showToast(`Company marked ${approvalStatus}`);
     render();
   } catch (e) { showToast(e.message, true); }
 };
 
-window.approveCompany = async (id) => {
+window.approveCompany = (id) => window.updateCompanyStatus(id, 'approved');
+
+window.saveCustomerAdmin = async (id) => {
   try {
-    await api(`/api/v1/admin/companies/${id}`, { method: 'PATCH', body: JSON.stringify({ approvalStatus: 'approved' }) });
-    showToast('Company approved');
+    const role = document.getElementById(`custRole_${id}`).value;
+    const kycStatus = document.getElementById(`custKyc_${id}`).value;
+    const isActive = document.getElementById(`custActive_${id}`).value === 'true';
+    await api(`/api/v1/admin/customers/${id}`, { method: 'PATCH', body: JSON.stringify({ role, kycStatus, isActive }) });
+    showToast('Customer account updated');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.updatePartnerStatus = async (type, id, status) => {
+  try {
+    await api(`/api/v1/admin/${type}/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+    showToast(`Partner status updated to ${status}`);
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.saveApiClient = async (id) => {
+  try {
+    const rateLimitPerMin = parseInt(document.getElementById(`apiRate_${id}`).value, 10) || 120;
+    const status = document.getElementById(`apiStatus_${id}`).value;
+    const liveEnabled = document.getElementById(`apiLive_${id}`).value === 'true';
+    await api(`/api/v1/admin/api-clients/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, liveEnabled, rateLimitPerMin })
+    });
+    showToast('Master API client updated');
     render();
   } catch (e) { showToast(e.message, true); }
 };
@@ -706,6 +1401,140 @@ window.activateApiClient = async (id) => {
     await api(`/api/v1/admin/api-clients/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'active', liveEnabled: true }) });
     showToast('API Client activated for Live');
     render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.saveProvider = async (code) => {
+  try {
+    const baseUrl = document.getElementById(`provUrl_${code}`).value.trim();
+    const isSandbox = document.getElementById(`provSandbox_${code}`).value === 'true';
+    const isActive = document.getElementById(`provActive_${code}`).value === 'true';
+    await api(`/api/v1/admin/providers/${encodeURIComponent(code)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ baseUrl, isSandbox, isActive })
+    });
+    showToast(`Provider ${code} saved`);
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.processRefund = async (txnId) => {
+  const reason = prompt('Enter refund reason:', 'Admin manual refund');
+  if (!reason) return;
+  try {
+    await api(`/api/v1/admin/refunds/${txnId}/process`, { method: 'POST', body: JSON.stringify({ reason }) });
+    showToast('Refund credited to wallet');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.processSettlement = async (id, status) => {
+  try {
+    const utrInput = document.getElementById(`utr_${id}`);
+    const utrNumber = utrInput ? utrInput.value.trim() : '';
+    await api(`/api/v1/admin/settlements/${id}/process`, { method: 'POST', body: JSON.stringify({ status, utrNumber }) });
+    showToast(`Settlement ${status}`);
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.createCommissionRule = async () => {
+  try {
+    const ruleName = document.getElementById('commRuleName').value.trim();
+    const targetRole = document.getElementById('commTargetRole').value;
+    const serviceType = document.getElementById('commServiceType').value;
+    const operatorCode = document.getElementById('commOperator').value.trim() || 'ALL';
+    const commissionMode = document.getElementById('commMode').value;
+    const rateValue = parseFloat(document.getElementById('commRate').value);
+    if (!ruleName || Number.isNaN(rateValue)) return showToast('Rule name and rate are required', true);
+    await api('/api/v1/admin/commissions', {
+      method: 'POST',
+      body: JSON.stringify({ ruleName, targetRole, serviceType, operatorCode, commissionMode, rateValue })
+    });
+    showToast('Commission rule added');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.createOfferAdmin = async () => {
+  try {
+    const code = document.getElementById('offerCode').value.trim();
+    const title = document.getElementById('offerTitle').value.trim();
+    const description = document.getElementById('offerDesc').value.trim();
+    const cashbackPercent = parseFloat(document.getElementById('offerPct').value) || 0;
+    await api('/api/v1/admin/offers', { method: 'POST', body: JSON.stringify({ code, title, description, cashbackPercent }) });
+    showToast('Offer published');
+    cachedBootstrap = null;
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.toggleOfferAdmin = async (id, isActive) => {
+  try {
+    await api(`/api/v1/admin/offers/${id}`, { method: 'PATCH', body: JSON.stringify({ isActive }) });
+    showToast('Offer status updated');
+    cachedBootstrap = null;
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.updateTicketAdmin = async (id) => {
+  try {
+    const status = document.getElementById(`tktStatus_${id}`).value;
+    const adminReply = document.getElementById(`tktReply_${id}`).value.trim();
+    await api(`/api/v1/admin/tickets/${id}`, { method: 'PATCH', body: JSON.stringify({ status, adminReply }) });
+    showToast('Support ticket updated');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.saveSystemSetting = async (key, category) => {
+  try {
+    const raw = document.getElementById(`settingJson_${key}`).value;
+    const value = JSON.parse(raw);
+    await api(`/api/v1/admin/settings/${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify({ value, category }) });
+    showToast(`Saved ${key}`);
+    cachedBootstrap = null;
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.setupAdmin2fa = async () => {
+  try {
+    const res = await api('/api/v1/admin/security/2fa/setup', { method: 'POST' });
+    state.pending2faSetup = res;
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.enableAdmin2fa = async () => {
+  try {
+    const totpCode = document.getElementById('enable2faCode').value.trim();
+    await api('/api/v1/admin/security/2fa/enable', { method: 'POST', body: JSON.stringify({ totpCode }) });
+    state.user.totpEnabled = true;
+    state.pending2faSetup = null;
+    showToast('2FA enabled on Master Admin account');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.disableAdmin2fa = async () => {
+  try {
+    const currentPassword = document.getElementById('disable2faPass').value;
+    await api('/api/v1/admin/security/2fa/disable', { method: 'POST', body: JSON.stringify({ currentPassword }) });
+    state.user.totpEnabled = false;
+    showToast('2FA disabled');
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.changeAdminPassword = async () => {
+  try {
+    const currentPassword = document.getElementById('admCurrPass').value;
+    const newPassword = document.getElementById('admNewPass').value;
+    await api('/api/v1/admin/security/change-password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) });
+    showToast('Admin password updated successfully');
+    document.getElementById('admCurrPass').value = '';
+    document.getElementById('admNewPass').value = '';
   } catch (e) { showToast(e.message, true); }
 };
 
@@ -726,6 +1555,14 @@ window.submitTicket = async () => {
     showToast(`Support ticket created: ${res.ticket.ticket_number}`);
   } catch (e) { showToast(e.message, true); }
 };
+
+document.querySelectorAll('[data-nav]').forEach((el) => {
+  el.addEventListener('click', (e) => {
+    e.preventDefault();
+    const targetRoute = el.getAttribute('data-nav');
+    if (targetRoute) window.navigate(targetRoute);
+  });
+});
 
 document.getElementById('langSelect').addEventListener('change', async (e) => {
   state.lang = e.target.value;
@@ -748,8 +1585,13 @@ document.getElementById('authActionBtn').addEventListener('click', async () => {
   }
 });
 
+window.addEventListener('popstate', () => {
+  state.route = resolveRouteFromLocation();
+  render();
+});
+
 window.addEventListener('hashchange', () => {
-  state.route = location.hash.replace('#', '') || 'home';
+  state.route = resolveRouteFromLocation();
   render();
 });
 

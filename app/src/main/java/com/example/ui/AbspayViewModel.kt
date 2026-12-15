@@ -47,21 +47,11 @@ data class AbspayUiState(
     val tickets: List<SupportTicketDto> = emptyList(),
     val fetchedBillInfo: String? = null,
     val pendingGatewayOrder: PaymentOrderDto? = null,
-    // Shared Website Bootstrap + B2B + Admin Portal state
+    // Shared Website Offers + Retailer Outlet Hub state
     val websiteServices: List<ServiceCatalogItemDto> = emptyList(),
     val websiteOffers: List<OfferDto> = emptyList(),
-    val b2bOverview: B2bOverviewResponse? = null,
-    val createdApiCredentials: ApiClientCredentialsDto? = null,
-    val adminMetrics: AdminMetricsDto? = null,
-    val adminCompanies: List<CompanyDto> = emptyList(),
-    val adminProviders: List<ProviderSettingDto> = emptyList()
-) {
-    val websiteRootUrl: String
-        get() = apiBaseUrl
-            .removeSuffix("/")
-            .removeSuffix("/api/v1")
-            .ifBlank { "https://abspay.in" }
-}
+    val retailerOverview: B2bOverviewResponse? = null
+)
 
 class AbspayViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -262,6 +252,114 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun registerUser(fullName: String, shopName: String, mobile: String, email: String, password: String) {
+        val cleanDigits = mobile.filter { it.isDigit() }
+        if (fullName.trim().length < 2) {
+            _uiState.update { it.copy(bannerError = "Enter owner full name") }
+            return
+        }
+        if (shopName.trim().length < 2) {
+            _uiState.update { it.copy(bannerError = "Enter your shop / outlet name") }
+            return
+        }
+        if (cleanDigits.length < 10) {
+            _uiState.update { it.copy(bannerError = "Enter a valid 10-digit mobile number") }
+            return
+        }
+        if (!email.contains("@") || !email.contains(".")) {
+            _uiState.update { it.copy(bannerError = "Enter a valid email ID") }
+            return
+        }
+        if (password.length < 8) {
+            _uiState.update { it.copy(bannerError = "Password must be at least 8 characters") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, bannerError = null, bannerSuccess = null) }
+            val baseUrl = prefs.getApiBaseUrl()
+            val deviceId = prefs.getOrCreateDeviceId()
+            val fcmToken = prefs.getFcmToken()
+            runCatching {
+                network.api().register(
+                    RegisterRequest(
+                        fullName = fullName.trim(),
+                        shopName = shopName.trim(),
+                        accountType = "retailer",
+                        mobile = cleanDigits.takeLast(10),
+                        email = email.trim().lowercase(),
+                        password = password,
+                        preferredLanguage = _uiState.value.language,
+                        deviceId = deviceId,
+                        deviceName = "${Build.MANUFACTURER} ${Build.MODEL}",
+                        osVersion = "Android ${Build.VERSION.RELEASE}",
+                        appVersion = BuildConfig.VERSION_NAME,
+                        fcmToken = fcmToken
+                    )
+                )
+            }.onSuccess { res ->
+                if (res.token.isNotBlank()) {
+                    prefs.saveJwtToken(res.token)
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            profile = res.user,
+                            walletBalancePaise = res.user?.walletBalancePaise ?: 0L,
+                            sessionState = AuthSessionState.Authenticated,
+                            bannerSuccess = "Account created successfully"
+                        )
+                    }
+                    syncFcmTokenIfAvailable()
+                    refreshDashboard()
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
+            }
+        }
+    }
+
+    fun loginWithPassword(identifier: String, password: String) {
+        if (identifier.isBlank() || password.isBlank()) {
+            _uiState.update { it.copy(bannerError = "Enter mobile number or email ID and password") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, bannerError = null, bannerSuccess = null) }
+            val baseUrl = prefs.getApiBaseUrl()
+            val deviceId = prefs.getOrCreateDeviceId()
+            val fcmToken = prefs.getFcmToken()
+            runCatching {
+                network.api().loginWithPassword(
+                    PasswordLoginRequest(
+                        identifier = identifier.trim(),
+                        password = password,
+                        deviceId = deviceId,
+                        deviceName = "${Build.MANUFACTURER} ${Build.MODEL}",
+                        osVersion = "Android ${Build.VERSION.RELEASE}",
+                        appVersion = BuildConfig.VERSION_NAME,
+                        fcmToken = fcmToken
+                    )
+                )
+            }.onSuccess { res ->
+                if (res.token.isNotBlank()) {
+                    prefs.saveJwtToken(res.token)
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            profile = res.user,
+                            walletBalancePaise = res.user?.walletBalancePaise ?: 0L,
+                            sessionState = AuthSessionState.Authenticated,
+                            bannerSuccess = "Signed in successfully"
+                        )
+                    }
+                    syncFcmTokenIfAvailable()
+                    refreshDashboard()
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
+            }
+        }
+    }
+
     fun syncFcmTokenIfAvailable() {
         runCatching {
             if (FirebaseApp.getApps(getApplication()).isNotEmpty()) {
@@ -300,6 +398,7 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                             walletBalancePaise = dash.profile.walletBalancePaise
                         )
                     }
+                    loadRetailerOverview()
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(bannerError = err.toFriendlyMessage(baseUrl)) }
@@ -559,9 +658,9 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun registerB2b(accountType: String, businessName: String, extra: String) {
-        if (businessName.isBlank()) {
-            _uiState.update { it.copy(bannerError = "Enter company or shop name") }
+    fun updateRetailerShopDetails(shopName: String, city: String, state: String, pincode: String) {
+        if (shopName.isBlank()) {
+            _uiState.update { it.copy(bannerError = "Enter your shop / outlet name") }
             return
         }
         viewModelScope.launch {
@@ -570,52 +669,27 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
             runCatching {
                 network.api().registerB2b(
                     B2bRegisterRequest(
-                        accountType = accountType,
-                        companyName = businessName.trim(),
-                        shopName = businessName.trim(),
-                        gstin = extra.trim(),
-                        territory = extra.trim()
+                        accountType = "retailer",
+                        shopName = shopName.trim(),
+                        city = city.trim(),
+                        state = state.trim(),
+                        pincode = pincode.trim()
                     )
                 )
             }.onSuccess {
-                _uiState.update { it.copy(isBusy = false, bannerSuccess = "B2B application submitted to Master Admin") }
+                _uiState.update { it.copy(isBusy = false, bannerSuccess = "Retailer shop details saved on Hostinger VPS") }
                 refreshDashboard()
-                loadB2bOverview()
+                loadRetailerOverview()
             }.onFailure { err ->
                 _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
             }
         }
     }
 
-    fun loadB2bOverview() {
+    fun loadRetailerOverview() {
         viewModelScope.launch {
             runCatching { network.api().getB2bOverview() }
-                .onSuccess { data -> _uiState.update { it.copy(b2bOverview = data) } }
-        }
-    }
-
-    fun createApiClient(companyId: String, clientName: String) {
-        if (clientName.isBlank()) {
-            _uiState.update { it.copy(bannerError = "Enter API client name") }
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, bannerError = null) }
-            val baseUrl = prefs.getApiBaseUrl()
-            runCatching {
-                network.api().createApiClient(CreateApiClientRequest(companyId, clientName.trim()))
-            }.onSuccess { res ->
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        createdApiCredentials = res.credentials,
-                        bannerSuccess = "API Client created! Save your secret credentials."
-                    )
-                }
-                loadB2bOverview()
-            }.onFailure { err ->
-                _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
-            }
+                .onSuccess { data -> _uiState.update { it.copy(retailerOverview = data) } }
         }
     }
 
@@ -632,73 +706,10 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                 network.api().requestSettlement(SettlementRequest(amount, accountMasked.trim(), ifsc.trim().uppercase()))
             }.onSuccess {
                 _uiState.update { it.copy(isBusy = false, bannerSuccess = "Settlement request submitted") }
-                loadB2bOverview()
+                loadRetailerOverview()
             }.onFailure { err ->
                 _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
             }
-        }
-    }
-
-    fun adminLogin(email: String, password: String, totpCode: String) {
-        if (email.isBlank() || password.isBlank() || totpCode.length != 6) {
-            _uiState.update { it.copy(bannerError = "Email, password, and 6-digit 2FA TOTP code are required") }
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, bannerError = null) }
-            val baseUrl = prefs.getApiBaseUrl()
-            runCatching {
-                network.api().adminLogin(AdminLoginRequest(email.trim(), password, totpCode.trim()))
-            }.onSuccess { res ->
-                if (res.token.isNotBlank()) {
-                    prefs.saveJwtToken(res.token)
-                    _uiState.update {
-                        it.copy(
-                            isBusy = false,
-                            profile = res.user,
-                            sessionState = AuthSessionState.Authenticated,
-                            bannerSuccess = "Authenticated to Master Admin Control Center"
-                        )
-                    }
-                    loadAdminDashboard()
-                }
-            }.onFailure { err ->
-                _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
-            }
-        }
-    }
-
-    fun loadAdminDashboard() {
-        viewModelScope.launch {
-            runCatching { network.api().getAdminOverview() }
-                .onSuccess { ov -> _uiState.update { it.copy(adminMetrics = ov.metrics) } }
-            runCatching { network.api().getAdminCompanies() }
-                .onSuccess { c -> _uiState.update { it.copy(adminCompanies = c.companies) } }
-            runCatching { network.api().getAdminProviders() }
-                .onSuccess { p -> _uiState.update { it.copy(adminProviders = p.providers) } }
-        }
-    }
-
-    fun approveCompany(companyId: String) {
-        viewModelScope.launch {
-            runCatching { network.api().approveCompany(companyId, ApproveCompanyRequest("approved")) }
-                .onSuccess {
-                    _uiState.update { it.copy(bannerSuccess = "Company approved") }
-                    loadAdminDashboard()
-                }
-        }
-    }
-
-    fun broadcastFcm(title: String, body: String) {
-        if (title.isBlank() || body.isBlank()) {
-            _uiState.update { it.copy(bannerError = "Title and message are required for FCM broadcast") }
-            return
-        }
-        viewModelScope.launch {
-            val baseUrl = prefs.getApiBaseUrl()
-            runCatching { network.api().broadcastFcm(FcmBroadcastRequest(title.trim(), body.trim())) }
-                .onSuccess { _uiState.update { it.copy(bannerSuccess = "FCM broadcast dispatched via Hostinger VPS") } }
-                .onFailure { err -> _uiState.update { it.copy(bannerError = err.toFriendlyMessage(baseUrl)) } }
         }
     }
 }

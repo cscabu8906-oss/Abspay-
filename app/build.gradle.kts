@@ -19,7 +19,7 @@ android {
     versionCode = 1
     versionName = "1.0.0"
 
-    buildConfigField("String", "DEFAULT_API_BASE_URL", "\"https://api.abspay.in/api/v1/\"")
+    buildConfigField("String", "DEFAULT_API_BASE_URL", "\"https://www.abspay.tech/api/v1/\"")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

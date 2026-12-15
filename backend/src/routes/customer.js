@@ -65,7 +65,8 @@ router.get('/dashboard', requireAuth, async (req, res) => {
       role: req.user.role,
       kycStatus: req.user.kyc_status,
       preferredLanguage: req.user.preferred_language,
-      walletBalancePaise: Number(req.user.wallet_balance_paise)
+      walletBalancePaise: Number(req.user.wallet_balance_paise),
+      totpEnabled: Boolean(req.user.totp_enabled)
     },
     unreadNotifications: unread.rows[0].count,
     recentTransactions: txns.rows,

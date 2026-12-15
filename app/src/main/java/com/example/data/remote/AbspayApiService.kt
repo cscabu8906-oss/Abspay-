@@ -20,6 +20,12 @@ interface AbspayApiService {
     @POST("auth/otp/verify")
     suspend fun verifyOtp(@Body body: VerifyOtpRequest): VerifyOtpResponse
 
+    @POST("auth/register")
+    suspend fun register(@Body body: RegisterRequest): VerifyOtpResponse
+
+    @POST("auth/login")
+    suspend fun loginWithPassword(@Body body: PasswordLoginRequest): VerifyOtpResponse
+
     @POST("auth/logout")
     suspend fun logout(): GenericSuccessResponse
 
@@ -104,27 +110,6 @@ interface AbspayApiService {
     @GET("b2b/overview")
     suspend fun getB2bOverview(): B2bOverviewResponse
 
-    @POST("b2b/api-clients")
-    suspend fun createApiClient(@Body body: CreateApiClientRequest): CreateApiClientResponse
-
     @POST("b2b/settlements")
     suspend fun requestSettlement(@Body body: SettlementRequest): GenericSuccessResponse
-
-    @POST("auth/admin/login")
-    suspend fun adminLogin(@Body body: AdminLoginRequest): VerifyOtpResponse
-
-    @GET("admin/overview")
-    suspend fun getAdminOverview(): AdminOverviewResponse
-
-    @GET("admin/companies")
-    suspend fun getAdminCompanies(): AdminCompaniesResponse
-
-    @PATCH("admin/companies/{id}")
-    suspend fun approveCompany(@Path("id") id: String, @Body body: ApproveCompanyRequest): GenericSuccessResponse
-
-    @GET("admin/providers")
-    suspend fun getAdminProviders(): AdminProvidersResponse
-
-    @POST("admin/notifications/broadcast")
-    suspend fun broadcastFcm(@Body body: FcmBroadcastRequest): GenericSuccessResponse
 }

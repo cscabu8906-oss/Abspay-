@@ -10,7 +10,7 @@ router.use(requireAuth);
 router.use(requireRole('company_admin', 'distributor', 'retailer', 'super_admin'));
 
 router.get('/overview', async (req, res) => {
-  const [companies, clients, settlements, txns, retailers] = await Promise.all([
+  const [companies, clients, settlements, txns, retailers, retailerProfile, commissionRates] = await Promise.all([
     pool.query('SELECT * FROM companies WHERE owner_user_id = $1', [req.user.id]),
     pool.query(
       `SELECT ac.id, ac.client_name, ac.client_id, ac.ip_whitelist, ac.permissions, ac.rate_limit_per_min, ac.sandbox_enabled, ac.live_enabled, ac.webhook_url, ac.pricing_plan, ac.status, ac.created_at
@@ -34,7 +34,17 @@ router.get('/overview', async (req, res) => {
            WHERE d.user_id = $1`,
           [req.user.id]
         )
-      : Promise.resolve({ rows: [] })
+      : Promise.resolve({ rows: [] }),
+    pool.query(
+      `SELECT id, shop_name, city, state, pincode, commission_tier, status
+       FROM retailers WHERE user_id = $1 LIMIT 1`,
+      [req.user.id]
+    ),
+    pool.query(
+      `SELECT id, rule_name, service_type, operator_code, commission_mode, rate_value, surcharge_value
+       FROM commissions WHERE target_role = 'retailer' AND is_active = TRUE
+       ORDER BY service_type, operator_code`
+    )
   ]);
 
   res.json({
@@ -44,7 +54,9 @@ router.get('/overview', async (req, res) => {
     apiClients: clients.rows,
     settlements: settlements.rows,
     stats: txns.rows[0],
-    downlineRetailers: retailers.rows
+    downlineRetailers: retailers.rows,
+    retailerProfile: retailerProfile.rows[0] || null,
+    commissionRates: commissionRates.rows
   });
 });
 

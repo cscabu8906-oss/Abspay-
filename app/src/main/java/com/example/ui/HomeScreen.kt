@@ -76,15 +76,16 @@ fun HomeScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (isSignedIn) {
-                            "Welcome, ${uiState.profile?.fullName?.ifBlank { "ABSPAY User" } ?: "ABSPAY User"}"
+                            "Welcome, ${uiState.profile?.fullName?.ifBlank { "ABSPAY Retailer" } ?: "ABSPAY Retailer"}"
                         } else {
-                            "ABSPAY"
+                            "ABSPAY Retailer"
                         },
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
                         text = if (isSignedIn) {
-                            "${uiState.profile?.role?.uppercase() ?: "CUSTOMER"} • Hostinger VPS Synced"
+                            val shop = uiState.retailerOverview?.retailerProfile?.shopName?.takeIf { it.isNotBlank() } ?: "RETAILER POS"
+                            "$shop • Hostinger VPS Synced"
                         } else {
                             stringResource(id = R.string.tagline)
                         },
@@ -198,13 +199,13 @@ fun HomeScreen(
                         } else {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Unified Fintech",
+                                    text = "Retailer POS",
                                     style = MaterialTheme.typography.titleLarge,
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Same data as ABSPAY Web",
+                                    text = "Mobile, DTH & BBPS Commissions",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Color(0xFFBAE6FD)
                                 )
@@ -221,7 +222,7 @@ fun HomeScreen(
                             ) {
                                 Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("OTP Login")
+                                Text(stringResource(id = R.string.btn_signin_signup))
                             }
                         }
                     }

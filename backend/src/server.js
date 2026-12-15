@@ -23,7 +23,10 @@ app.set('trust proxy', 1);
 app.use(helmet({
   contentSecurityPolicy: false // Web portal uses inline modern UI templates cleanly; Nginx enforces strict CSP in prod
 }));
-app.use(cors({ origin: config.webOrigin === '*' ? true : config.webOrigin, credentials: true }));
+const allowedOrigins = config.webOrigin === '*'
+  ? true
+  : config.webOrigin.split(',').map((o) => o.trim()).filter(Boolean);
+app.use(cors({ origin: allowedOrigins, credentials: true }));
 
 app.use(express.json({
   limit: '1mb',
@@ -71,7 +74,7 @@ app.use('/api/master/v1', masterApiRoutes);
 // Serve centralized Website, B2B/Distributor/Retailer Portals, Admin Panel, and API Developer Portal
 const webDir = path.join(__dirname, '../../web');
 app.use(express.static(webDir));
-app.get(['/', '/portal', '/admin', '/docs', '/b2b'], (_req, res) => {
+app.get(['/', '/portal', '/admin', '/admin/*', '/docs', '/b2b', '/services', '/wallet', '/about'], (_req, res) => {
   res.sendFile(path.join(webDir, 'index.html'));
 });
 

@@ -136,6 +136,34 @@ pre {
 }
 .hidden { display: none; }
 
+.admin-header {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; flex-wrap: wrap; margin-bottom: 18px;
+}
+.admin-tabs {
+  display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px;
+  padding: 6px; background: #fff; border: 1px solid var(--border); border-radius: 14px;
+}
+.admin-tab {
+  border: none; background: transparent; color: var(--muted); font-weight: 700;
+  font-size: 13px; padding: 9px 14px; border-radius: 10px; cursor: pointer; transition: 0.15s;
+}
+.admin-tab:hover { background: #eff5ff; color: var(--royal); }
+.admin-tab.active { background: linear-gradient(135deg, var(--royal), var(--electric)); color: #fff; }
+.admin-login-card {
+  max-width: 460px; margin: 28px auto;
+  border-top: 4px solid var(--electric);
+}
+.alert-banner {
+  padding: 12px 16px; border-radius: 12px; margin-bottom: 16px;
+  background: #eff6ff; border: 1px solid #bfdbfe; color: var(--royal); font-size: 13px;
+}
+.inline-input {
+  padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px;
+  font-family: inherit; font-size: 12px; background: #fff; color: var(--text);
+}
+.btn-success { background: var(--success); color: #fff; }
+
 @media (max-width: 860px) {
   .hero-grid { grid-template-columns: 1fr; }
 }

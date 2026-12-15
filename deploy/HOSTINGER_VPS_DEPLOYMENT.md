@@ -35,8 +35,9 @@ chmod 600 .env /etc/abspay/firebase-service-account.json
 # Run safe non-destructive schema migration (preserves all existing production data)
 npm run migrate
 
-# Bootstrap initial Super Admin with 2FA TOTP
-ADMIN_MOBILE="919000000000" ADMIN_EMAIL="admin@abspay.in" ADMIN_PASSWORD="StrongAdminPassword!" npm run seed-admin
+# Bootstrap initial Super Admin (set your own email & strong password in shell env; never commit secrets)
+ADMIN_EMAIL="your-admin-email@example.com" ADMIN_PASSWORD="YOUR_STRONG_PASSWORD" npm run seed-admin
+# Admin panel URL after deployment: https://www.abspay.tech/admin
 ```
 
 ## 4. Process Manager (PM2) & Automated 30-Day Backups
@@ -55,6 +56,6 @@ chmod +x /opt/abspay/deploy/backup-postgres.sh
 ```bash
 sudo cp /opt/abspay/deploy/nginx-abspay.conf /etc/nginx/sites-available/abspay
 sudo ln -sf /etc/nginx/sites-available/abspay /etc/nginx/sites-enabled/abspay
-sudo certbot --nginx -d abspay.in -d www.abspay.in -d api.abspay.in
+sudo certbot --nginx -d abspay.tech -d www.abspay.tech -d api.abspay.tech
 sudo nginx -t && sudo systemctl reload nginx
 ```

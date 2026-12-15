@@ -185,17 +185,20 @@ fun SettingsScreen(
             Text(stringResource(id = R.string.server_settings))
         }
 
+        val isSignedIn = uiState.sessionState == AuthSessionState.Authenticated
         Button(
             onClick = onLogout,
-            colors = ButtonDefaults.buttonColors(containerColor = AbspayError),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (isSignedIn) AbspayError else MaterialTheme.colorScheme.primary
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp)
                 .testTag("secure_logout_button")
         ) {
-            Icon(Icons.Default.Logout, contentDescription = null)
+            Icon(if (isSignedIn) Icons.Default.Logout else Icons.Default.Login, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(id = R.string.secure_logout))
+            Text(stringResource(id = if (isSignedIn) R.string.secure_logout else R.string.btn_signin_signup))
         }
     }
 

@@ -3,7 +3,7 @@
 **Tagline:** Smart Recharge. Secure Payments. Powerful APIs.
 
 ## 1. Unified Single-Backend Architecture
-All client surfaces communicate exclusively with ONE centralized Hostinger VPS backend (`https://api.abspay.in`) backed by a single PostgreSQL source-of-truth database and Redis cache/queue:
+All client surfaces communicate exclusively with ONE centralized Hostinger VPS backend (`https://www.abspay.tech`) backed by a single PostgreSQL source-of-truth database and Redis cache/queue:
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐

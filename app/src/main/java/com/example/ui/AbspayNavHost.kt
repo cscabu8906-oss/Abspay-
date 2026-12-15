@@ -25,7 +25,7 @@ import com.example.R
 object AbspayRoutes {
     const val HOME = "home"
     const val RECHARGE = "recharge/{service}"
-    const val PORTALS = "portals"
+    const val RETAILER = "retailer"
     const val WALLET = "wallet"
     const val ACCOUNT = "account"
     const val LOGIN = "login"
@@ -59,7 +59,7 @@ fun AbspayMainShell(
     val navItems = listOf(
         Triple(AbspayRoutes.HOME, R.string.nav_home, Icons.Default.Home),
         Triple("recharge/mobile", R.string.nav_recharge, Icons.Default.Bolt),
-        Triple(AbspayRoutes.PORTALS, R.string.nav_portals, Icons.Default.Public),
+        Triple(AbspayRoutes.RETAILER, R.string.nav_retailer, Icons.Default.Storefront),
         Triple(AbspayRoutes.WALLET, R.string.nav_wallet, Icons.Default.AccountBalanceWallet),
         Triple(AbspayRoutes.ACCOUNT, R.string.nav_account, Icons.Default.ManageAccounts)
     )
@@ -165,18 +165,13 @@ private fun AbspayNavGraph(
                 onPayBill = viewModel::payBbpsBill
             )
         }
-        composable(AbspayRoutes.PORTALS) {
-            PortalsScreen(
+        composable(AbspayRoutes.RETAILER) {
+            RetailerHubScreen(
                 uiState = uiState,
-                onLoadB2b = viewModel::loadB2bOverview,
-                onRegisterB2b = viewModel::registerB2b,
-                onCreateApiClient = viewModel::createApiClient,
+                onLoadRetailer = viewModel::loadRetailerOverview,
+                onUpdateShopDetails = viewModel::updateRetailerShopDetails,
                 onRequestSettlement = viewModel::requestSettlement,
-                onAdminLogin = viewModel::adminLogin,
-                onLoadAdmin = viewModel::loadAdminDashboard,
-                onApproveCompany = viewModel::approveCompany,
-                onBroadcastFcm = viewModel::broadcastFcm,
-                onOpenOtpLogin = { navController.navigate(AbspayRoutes.LOGIN) }
+                onOpenLogin = { navController.navigate(AbspayRoutes.LOGIN) }
             )
         }
         composable(AbspayRoutes.WALLET) {
@@ -208,6 +203,8 @@ private fun AbspayNavGraph(
                 LoginScreen(
                     uiState = uiState,
                     onLanguageSelected = viewModel::setLanguage,
+                    onPasswordLogin = viewModel::loginWithPassword,
+                    onRegisterUser = viewModel::registerUser,
                     onSendOtp = viewModel::sendOtp,
                     onVerifyOtp = viewModel::verifyOtp,
                     onUpdateServerUrl = viewModel::updateServerBaseUrl,
@@ -243,6 +240,8 @@ private fun AbspayNavGraph(
             LoginScreen(
                 uiState = uiState,
                 onLanguageSelected = viewModel::setLanguage,
+                onPasswordLogin = viewModel::loginWithPassword,
+                onRegisterUser = viewModel::registerUser,
                 onSendOtp = viewModel::sendOtp,
                 onVerifyOtp = viewModel::verifyOtp,
                 onUpdateServerUrl = viewModel::updateServerBaseUrl,
