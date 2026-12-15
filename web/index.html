@@ -20,15 +20,7 @@
         </div>
       </a>
 
-      <nav class="nav-links" id="mainNav">
-        <a href="/" data-nav="home" data-i18n="nav_home">Home</a>
-        <a href="/services" data-nav="services" data-i18n="nav_services">Recharge & Bills</a>
-        <a href="/wallet" data-nav="wallet" data-i18n="nav_wallet">Wallet & History</a>
-        <a href="/b2b" data-nav="b2b" data-i18n="nav_b2b">B2B & Portals</a>
-        <a href="/docs" data-nav="api-docs" data-i18n="nav_api">API Docs</a>
-        <a href="/admin" data-nav="admin" data-i18n="nav_admin">Admin Panel</a>
-        <a href="/about" data-nav="about" data-i18n="nav_about">About & Support</a>
-      </nav>
+      <nav class="nav-links" id="mainNav"></nav>
 
       <div class="topbar-actions">
         <select id="langSelect" class="lang-select" aria-label="Language">
@@ -36,7 +28,7 @@
           <option value="bn">বাংলা</option>
           <option value="hi">हिन्दी</option>
         </select>
-        <button id="authActionBtn" class="btn btn-primary" data-i18n="btn_login">OTP Login</button>
+        <button id="authActionBtn" class="btn btn-primary" data-i18n="btn_login">Sign In</button>
       </div>
     </div>
   </header>
@@ -50,27 +42,28 @@
         <p class="muted-light">Smart Recharge. Secure Payments. Powerful APIs. Centralized Hostinger VPS Fintech Infrastructure.</p>
       </div>
       <div>
-        <h4>Consumer Services</h4>
+        <h4>Recharge &amp; BBPS Services</h4>
         <ul>
-          <li>Mobile Prepaid & Postpaid</li>
-          <li>DTH & FASTag Recharge</li>
-          <li>Electricity, Gas & Water (BBPS)</li>
-          <li>Broadband, Insurance & Loan EMI</li>
+          <li>Mobile Prepaid &amp; Postpaid (Jio, Airtel, Vi, BSNL)</li>
+          <li>DTH &amp; FASTag Recharge</li>
+          <li>Electricity, Gas, Water &amp; Landline (BBPS)</li>
+          <li>Broadband, Insurance &amp; Loan EMI</li>
         </ul>
       </div>
       <div>
-        <h4>Enterprise & Portals</h4>
+        <h4>Security &amp; Enterprise Core</h4>
         <ul>
-          <li>Master Recharge API (HMAC-SHA256)</li>
-          <li>Company, Distributor & Retailer Portals</li>
-          <li>Master Admin Control Center</li>
-          <li>Hostinger VPS PostgreSQL + FCM Alerts</li>
+          <li>Immutable PostgreSQL Financial Ledger</li>
+          <li>Refresh Token Rotation &amp; RBAC Security</li>
+          <li>Master Recharge API (HMAC-SHA256 + IP Whitelist)</li>
+          <li>Hostinger VPS Central Server + FCM Alerts</li>
         </ul>
       </div>
     </div>
   </footer>
 
   <div id="toast" class="toast hidden"></div>
+  <script src="/admin.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

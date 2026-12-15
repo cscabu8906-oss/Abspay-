@@ -2,7 +2,16 @@ const crypto = require('crypto');
 const express = require('express');
 const { pool, withTransaction } = require('../db/pool');
 const { requireAuth } = require('../middleware/auth');
-const { computeCommissionPaise, debitWalletAtomic, creditWalletAtomic } = require('../services/ledger');
+const {
+  debitWalletAtomic,
+  creditWalletAtomic,
+  awardCommissionIfVerifiedSuccess
+} = require('../services/ledger');
+const {
+  mapRechargeServiceCode,
+  getAvailableServicesForUser,
+  assertServiceExecutionAllowed
+} = require('../services/serviceGate');
 const {
   executeUpstreamRecharge,
   fetchBbpsBill,
@@ -16,67 +25,74 @@ const { broadcastEvent } = require('../services/websocket');
 
 const router = express.Router();
 
-const OPERATORS_CATALOG = {
-  mobile: [
-    { code: 'JIO', name: 'Reliance Jio', serviceType: 'prepaid' },
-    { code: 'AIRTEL', name: 'Airtel', serviceType: 'prepaid' },
-    { code: 'VI', name: 'Vodafone Idea (Vi)', serviceType: 'prepaid' },
-    { code: 'BSNL', name: 'BSNL TopUp', serviceType: 'prepaid' }
-  ],
-  dth: [
-    { code: 'TATASKY', name: 'Tata Play', serviceType: 'dth' },
-    { code: 'AIRTELDTH', name: 'Airtel Digital TV', serviceType: 'dth' },
-    { code: 'DISHTV', name: 'Dish TV', serviceType: 'dth' },
-    { code: 'SUNDIRECT', name: 'Sun Direct', serviceType: 'dth' },
-    { code: 'D2H', name: 'Videocon D2H', serviceType: 'dth' }
-  ],
-  bbpsCategories: [
-    { code: 'electricity', name: 'Electricity Bill' },
-    { code: 'gas', name: 'Piped Gas / Cylinder' },
-    { code: 'water', name: 'Water Bill' },
-    { code: 'broadband', name: 'Broadband / Fiber' },
-    { code: 'fastag', name: 'FASTag Recharge' },
-    { code: 'insurance', name: 'Insurance Premium' },
-    { code: 'loan', name: 'Loan EMI Repayment' }
-  ]
-};
-
-router.get('/operators', (_req, res) => {
-  res.json(OPERATORS_CATALOG);
+// Authenticated only: returns enabled services backed by active providers & operators
+router.get('/operators', requireAuth, async (req, res) => {
+  try {
+    const services = await getAvailableServicesForUser(req.user.id);
+    const mobile = [];
+    const dth = [];
+    const bbpsCategories = [];
+    for (const s of services) {
+      if (s.serviceCode === 'mobile_prepaid' || s.serviceCode === 'mobile_postpaid') {
+        for (const op of s.operators) {
+          mobile.push({
+            code: op.operatorCode,
+            name: op.operatorName,
+            serviceType: s.serviceCode === 'mobile_postpaid' ? 'postpaid' : 'prepaid'
+          });
+        }
+      } else if (s.serviceCode === 'dth') {
+        for (const op of s.operators) {
+          dth.push({ code: op.operatorCode, name: op.operatorName, serviceType: 'dth' });
+        }
+      } else if (s.category === 'bbps') {
+        bbpsCategories.push({
+          code: s.serviceCode,
+          name: s.displayName,
+          billFetchSupported: s.billFetchSupported,
+          minAmountPaise: s.minAmountPaise,
+          maxAmountPaise: s.maxAmountPaise
+        });
+      }
+    }
+    res.json({ services, mobile, dth, bbpsCategories });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 async function handleRechargeTransaction({ user, serviceType, subscriberNumber, operatorCode, circleCode, amountRupees, planId, idempotencyKey }) {
   const amountPaise = Math.round(Number(amountRupees) * 100);
-  if (!Number.isFinite(amountPaise) || amountPaise < 1000) {
-    throw Object.assign(new Error('Minimum recharge amount is ₹10.00'), { statusCode: 400 });
+  if (!Number.isFinite(amountPaise) || amountPaise <= 0) {
+    throw Object.assign(new Error('Valid recharge amount is required'), { statusCode: 400 });
   }
   if (!idempotencyKey) {
     throw Object.assign(new Error('Idempotency-Key header is required'), { statusCode: 400 });
   }
 
-  // Idempotency check
-  const existing = await pool.query('SELECT * FROM transactions WHERE idempotency_key = $1', [idempotencyKey]);
+  // Duplicate recharge idempotency check
+  const existing = await pool.query('SELECT * FROM transactions WHERE idempotency_key = $1 AND user_id = $2', [idempotencyKey, user.id]);
   if (existing.rows.length > 0) {
     return { duplicate: true, transaction: existing.rows[0] };
   }
 
+  const serviceCode = mapRechargeServiceCode(serviceType);
   const referenceId = `ABS${Date.now()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
   const txnType = serviceType === 'dth' ? 'dth_recharge' : 'mobile_recharge';
 
-  // Phase 1: Atomic wallet debit & pending transaction insert
+  // Phase 1: Enforce Admin Service/Operator/Provider/User Limits + Atomic Wallet Debit
   const txn = await withTransaction(async (client) => {
-    const commissionPaise = await computeCommissionPaise(client, {
-      role: user.role,
-      serviceType: txnType,
+    await assertServiceExecutionAllowed(client, {
+      userId: user.id,
+      serviceCode,
       operatorCode,
       amountPaise
     });
-    const netAmountPaise = Math.max(0, amountPaise - commissionPaise);
 
     const inserted = await client.query(
       `INSERT INTO transactions
-        (reference_id, idempotency_key, user_id, actor_role, txn_type, amount_paise, commission_paise, net_amount_paise, status, metadata)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'processing', $9::jsonb)
+        (reference_id, idempotency_key, user_id, actor_role, txn_type, service_code, amount_paise, commission_paise, net_amount_paise, status, metadata)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $7, 'processing', $8::jsonb)
        RETURNING *`,
       [
         referenceId,
@@ -84,9 +100,8 @@ async function handleRechargeTransaction({ user, serviceType, subscriberNumber, 
         user.id,
         user.role,
         txnType,
+        serviceCode,
         amountPaise,
-        commissionPaise,
-        netAmountPaise,
         JSON.stringify({ subscriberNumber, operatorCode, circleCode })
       ]
     );
@@ -95,8 +110,11 @@ async function handleRechargeTransaction({ user, serviceType, subscriberNumber, 
     await debitWalletAtomic(client, {
       userId: user.id,
       transactionId: createdTxn.id,
-      amountPaise: netAmountPaise,
-      narration: `${txnType} for ${subscriberNumber} (${operatorCode}) [${referenceId}]`
+      amountPaise,
+      narration: `${txnType} for ${subscriberNumber} (${operatorCode}) [${referenceId}]`,
+      ledgerCategory: 'recharge_debit',
+      referenceNumber: referenceId,
+      status: 'processing'
     });
 
     await client.query(
@@ -120,23 +138,47 @@ async function handleRechargeTransaction({ user, serviceType, subscriberNumber, 
       sandbox: false
     });
 
-    const finalTxn = await withTransaction(async (client) => {
+    const { finalTxn, commissionCreditedPaise } = await withTransaction(async (client) => {
       if (providerRes.status === 'failed') {
         await creditWalletAtomic(client, {
           userId: user.id,
           transactionId: txn.id,
-          amountPaise: Number(txn.net_amount_paise),
-          narration: `Auto-refund for failed recharge ${referenceId}`
+          amountPaise,
+          narration: `Auto-refund for failed recharge ${referenceId}`,
+          ledgerCategory: 'refund_credit',
+          referenceNumber: `RFD_${referenceId}`,
+          status: 'success'
         });
       }
 
       const updated = await client.query(
         `UPDATE transactions
          SET status = $1, provider_code = $2, provider_txn_id = $3, operator_ref = $4,
+             provider_charge_paise = $5,
              verified_at = CASE WHEN $1 = 'success' THEN NOW() ELSE NULL END, updated_at = NOW()
-         WHERE id = $5 RETURNING *`,
-        [providerRes.status, providerRes.providerCode, providerRes.providerTxnId, providerRes.operatorRef, txn.id]
+         WHERE id = $6 RETURNING *`,
+        [
+          providerRes.status,
+          providerRes.providerCode,
+          providerRes.providerTxnId,
+          providerRes.operatorRef,
+          providerRes.providerChargePaise || 0,
+          txn.id
+        ]
       );
+
+      let updatedTxn = updated.rows[0];
+      let commPaise = 0;
+      if (updatedTxn.status === 'success') {
+        const commResult = await awardCommissionIfVerifiedSuccess(client, updatedTxn, {
+          serviceType: serviceCode,
+          operatorCode
+        });
+        commPaise = commResult.commissionPaise || 0;
+        if (commPaise > 0) {
+          updatedTxn = { ...updatedTxn, commission_paise: commPaise };
+        }
+      }
 
       await client.query(
         `UPDATE recharge_records
@@ -145,7 +187,7 @@ async function handleRechargeTransaction({ user, serviceType, subscriberNumber, 
         [providerRes.providerTxnId, providerRes.status, JSON.stringify(providerRes.raw || {}), txn.id]
       );
 
-      return updated.rows[0];
+      return { finalTxn: updatedTxn, commissionCreditedPaise: commPaise };
     });
 
     const eventType = finalTxn.status === 'success'
@@ -163,19 +205,22 @@ async function handleRechargeTransaction({ user, serviceType, subscriberNumber, 
           ? 'Recharge Failed & Refunded'
           : 'Recharge Pending Confirmation',
       body: `₹${(amountPaise / 100).toFixed(2)} for ${subscriberNumber} (${operatorCode}) — Ref: ${referenceId}`,
-      dataPayload: { transactionId: finalTxn.id, referenceId, status: finalTxn.status }
+      dataPayload: { transactionId: finalTxn.id, referenceId, status: finalTxn.status, commissionPaise: String(commissionCreditedPaise) }
     }).catch(() => {});
 
     broadcastEvent({ type: 'transaction_update', userId: user.id, transaction: finalTxn });
     return { duplicate: false, transaction: finalTxn };
   } catch (providerErr) {
-    // Refund immediately when upstream call errors before acceptance
+    // Immediate reversal when upstream call errors before acceptance
     await withTransaction(async (client) => {
       await creditWalletAtomic(client, {
         userId: user.id,
         transactionId: txn.id,
-        amountPaise: Number(txn.net_amount_paise),
-        narration: `Reversal due to upstream unavailability (${referenceId})`
+        amountPaise,
+        narration: `Reversal due to upstream unavailability (${referenceId})`,
+        ledgerCategory: 'reversal',
+        referenceNumber: `REV_${referenceId}`,
+        status: 'success'
       });
       await client.query(
         `UPDATE transactions SET status = 'failed', failure_reason = $1, updated_at = NOW() WHERE id = $2`,
@@ -192,10 +237,14 @@ router.post('/mobile', requireAuth, async (req, res) => {
     if (!subscriberNumber || !operatorCode || !amountRupees) {
       return res.status(400).json({ error: 'subscriberNumber, operatorCode, and amountRupees are required.' });
     }
+    const cleanNumber = String(subscriberNumber).replace(/\D/g, '');
+    if (cleanNumber.length !== 10) {
+      return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+    }
     const result = await handleRechargeTransaction({
       user: req.user,
-      serviceType,
-      subscriberNumber: String(subscriberNumber).trim(),
+      serviceType: serviceType === 'postpaid' ? 'postpaid' : 'prepaid',
+      subscriberNumber: cleanNumber,
       operatorCode: String(operatorCode).trim().toUpperCase(),
       circleCode,
       amountRupees,
@@ -214,10 +263,14 @@ router.post('/dth', requireAuth, async (req, res) => {
     if (!subscriberId || !operatorCode || !amountRupees) {
       return res.status(400).json({ error: 'subscriberId, operatorCode, and amountRupees are required.' });
     }
+    const cleanSub = String(subscriberId).trim();
+    if (cleanSub.length < 6) {
+      return res.status(400).json({ error: 'Enter a valid DTH Subscriber ID.' });
+    }
     const result = await handleRechargeTransaction({
       user: req.user,
       serviceType: 'dth',
-      subscriberNumber: String(subscriberId).trim(),
+      subscriberNumber: cleanSub,
       operatorCode: String(operatorCode).trim().toUpperCase(),
       circleCode: 'DTH',
       amountRupees,
@@ -236,6 +289,11 @@ router.post('/bills/fetch', requireAuth, async (req, res) => {
     if (!category || !billerId || !consumerNumber) {
       return res.status(400).json({ error: 'category, billerId, and consumerNumber are required.' });
     }
+    await assertServiceExecutionAllowed(pool, {
+      userId: req.user.id,
+      serviceCode: String(category).trim().toLowerCase(),
+      amountPaise: null
+    });
     const bill = await fetchBbpsBill({ category, billerId, consumerNumber });
     res.json({ success: true, bill });
   } catch (err) {
@@ -247,57 +305,82 @@ router.post('/bills/pay', requireAuth, async (req, res) => {
   try {
     const { category, billerId, billerName, consumerNumber, amountRupees, bbpsRefId } = req.body || {};
     const idempotencyKey = req.headers['idempotency-key'];
+    const cleanCategory = String(category || '').trim().toLowerCase();
     const amountPaise = Math.round(Number(amountRupees) * 100);
-    if (!category || !billerId || !consumerNumber || !amountPaise || !idempotencyKey) {
+    if (!cleanCategory || !billerId || !consumerNumber || !Number.isFinite(amountPaise) || amountPaise <= 0 || !idempotencyKey) {
       return res.status(400).json({ error: 'Missing required bill payment fields or Idempotency-Key.' });
     }
 
-    const existing = await pool.query('SELECT * FROM transactions WHERE idempotency_key = $1', [idempotencyKey]);
+    const existing = await pool.query('SELECT * FROM transactions WHERE idempotency_key = $1 AND user_id = $2', [idempotencyKey, req.user.id]);
     if (existing.rows.length > 0) {
       return res.json({ success: true, duplicate: true, transaction: existing.rows[0] });
     }
 
     const referenceId = `BILL${Date.now()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const txn = await withTransaction(async (client) => {
+      await assertServiceExecutionAllowed(client, {
+        userId: req.user.id,
+        serviceCode: cleanCategory,
+        amountPaise
+      });
+
       const inserted = await client.query(
-        `INSERT INTO transactions (reference_id, idempotency_key, user_id, actor_role, txn_type, amount_paise, net_amount_paise, status, metadata)
-         VALUES ($1, $2, $3, $4, 'bill_payment', $5, $5, 'processing', $6::jsonb) RETURNING *`,
-        [referenceId, idempotencyKey, req.user.id, req.user.role, amountPaise, JSON.stringify({ category, billerId, consumerNumber })]
+        `INSERT INTO transactions (reference_id, idempotency_key, user_id, actor_role, txn_type, service_code, amount_paise, commission_paise, net_amount_paise, status, metadata)
+         VALUES ($1, $2, $3, $4, 'bill_payment', $5, $6, 0, $6, 'processing', $7::jsonb) RETURNING *`,
+        [referenceId, idempotencyKey, req.user.id, req.user.role, cleanCategory, amountPaise, JSON.stringify({ category: cleanCategory, billerId, consumerNumber })]
       );
       const created = inserted.rows[0];
       await debitWalletAtomic(client, {
         userId: req.user.id,
         transactionId: created.id,
         amountPaise,
-        narration: `BBPS ${category} bill payment (${consumerNumber}) [${referenceId}]`
+        narration: `BBPS ${cleanCategory} bill payment (${consumerNumber}) [${referenceId}]`,
+        ledgerCategory: 'bill_payment_debit',
+        referenceNumber: referenceId,
+        status: 'processing'
       });
       await client.query(
         `INSERT INTO bill_payment_records (transaction_id, category, biller_id, biller_name, consumer_number, bbps_ref_id)
          VALUES ($1, $2, $3, $4, $5, $6)`,
-        [created.id, category, billerId, billerName || billerId, consumerNumber, bbpsRefId || null]
+        [created.id, cleanCategory, billerId, billerName || billerId, consumerNumber, bbpsRefId || null]
       );
       return created;
     });
 
     try {
-      const bbpsRes = await executeBbpsPayment({ category, billerId, consumerNumber, amountPaise, referenceId, bbpsRefId });
+      const bbpsRes = await executeBbpsPayment({ category: cleanCategory, billerId, consumerNumber, amountPaise, referenceId, bbpsRefId });
       const updated = await withTransaction(async (client) => {
         if (bbpsRes.status === 'failed') {
           await creditWalletAtomic(client, {
             userId: req.user.id,
             transactionId: txn.id,
             amountPaise,
-            narration: `Auto-refund for failed BBPS bill ${referenceId}`
+            narration: `Auto-refund for failed BBPS bill ${referenceId}`,
+            ledgerCategory: 'refund_credit',
+            referenceNumber: `RFD_${referenceId}`,
+            status: 'success'
           });
         }
         const upd = await client.query(
           `UPDATE transactions SET status = $1, provider_code = $2, provider_txn_id = $3, operator_ref = $4,
+           provider_charge_paise = $5,
            verified_at = CASE WHEN $1 = 'success' THEN NOW() ELSE NULL END, updated_at = NOW()
-           WHERE id = $5 RETURNING *`,
-          [bbpsRes.status, bbpsRes.providerCode, bbpsRes.providerTxnId, bbpsRes.operatorRef, txn.id]
+           WHERE id = $6 RETURNING *`,
+          [bbpsRes.status, bbpsRes.providerCode, bbpsRes.providerTxnId, bbpsRes.operatorRef, bbpsRes.providerChargePaise || 0, txn.id]
         );
-        return upd.rows[0];
+        let finalRow = upd.rows[0];
+        if (finalRow.status === 'success') {
+          const comm = await awardCommissionIfVerifiedSuccess(client, finalRow, {
+            serviceType: cleanCategory,
+            operatorCode: billerId
+          });
+          if (comm.commissionPaise > 0) {
+            finalRow = { ...finalRow, commission_paise: comm.commissionPaise };
+          }
+        }
+        return finalRow;
       });
+      broadcastEvent({ type: 'transaction_update', userId: req.user.id, transaction: updated });
       res.json({ success: true, transaction: updated });
     } catch (err) {
       await withTransaction(async (client) => {
@@ -305,7 +388,10 @@ router.post('/bills/pay', requireAuth, async (req, res) => {
           userId: req.user.id,
           transactionId: txn.id,
           amountPaise,
-          narration: `Reversal for failed BBPS call ${referenceId}`
+          narration: `Reversal for failed BBPS call ${referenceId}`,
+          ledgerCategory: 'reversal',
+          referenceNumber: `REV_${referenceId}`,
+          status: 'success'
         });
         await client.query(
           `UPDATE transactions SET status = 'failed', failure_reason = $1, updated_at = NOW() WHERE id = $2`,
@@ -333,8 +419,8 @@ router.post('/payments/initiate', requireAuth, async (req, res) => {
 
     const created = await withTransaction(async (client) => {
       const txnRes = await client.query(
-        `INSERT INTO transactions (reference_id, idempotency_key, user_id, actor_role, txn_type, amount_paise, net_amount_paise, status, provider_code, provider_txn_id)
-         VALUES ($1, $2, $3, $4, 'wallet_topup', $5, $5, 'initiated', $6, $7) RETURNING *`,
+        `INSERT INTO transactions (reference_id, idempotency_key, user_id, actor_role, txn_type, service_code, amount_paise, net_amount_paise, status, provider_code, provider_txn_id)
+         VALUES ($1, $2, $3, $4, 'wallet_topup', 'wallet_deposit', $5, $5, 'initiated', $6, $7) RETURNING *`,
         [referenceId, idempotencyKey, req.user.id, req.user.role, amountPaise, order.gatewayCode, order.gatewayOrderId]
       );
       await client.query(
@@ -391,7 +477,10 @@ router.post('/payments/verify', requireAuth, async (req, res) => {
         userId: req.user.id,
         transactionId: pay.transaction_id,
         amountPaise: Number(pay.amount_paise),
-        narration: `Wallet Top-up via ${pay.gateway_code} (${gatewayPaymentId})`
+        narration: `Wallet Top-up via ${pay.gateway_code} (${gatewayPaymentId})`,
+        ledgerCategory: 'wallet_deposit',
+        referenceNumber: gatewayPaymentId,
+        status: 'success'
       });
 
       return { alreadyCaptured: false, amountPaise: Number(pay.amount_paise) };
@@ -437,7 +526,10 @@ router.post('/payments/webhook', async (req, res) => {
           userId: pay.user_id,
           transactionId: pay.transaction_id,
           amountPaise: Number(pay.amount_paise),
-          narration: `Webhook-verified wallet top-up (${payment.id})`
+          narration: `Webhook-verified wallet top-up (${payment.id})`,
+          ledgerCategory: 'wallet_deposit',
+          referenceNumber: payment.id,
+          status: 'success'
         });
       }
     }).catch(() => {});

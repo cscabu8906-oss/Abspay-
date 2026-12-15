@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import okhttp3.ResponseBody
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -8,6 +9,7 @@ import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Streaming
 
 interface AbspayApiService {
 
@@ -26,6 +28,12 @@ interface AbspayApiService {
     @POST("auth/login")
     suspend fun loginWithPassword(@Body body: PasswordLoginRequest): VerifyOtpResponse
 
+    @POST("auth/forgot-password")
+    suspend fun forgotPassword(@Body body: ForgotPasswordRequest): SendOtpResponse
+
+    @POST("auth/reset-password")
+    suspend fun resetPassword(@Body body: ResetPasswordRequest): GenericMessageResponse
+
     @POST("auth/logout")
     suspend fun logout(): GenericSuccessResponse
 
@@ -38,6 +46,9 @@ interface AbspayApiService {
     @DELETE("devices/{id}")
     suspend fun revokeDevice(@Path("id") id: String): GenericSuccessResponse
 
+    @GET("services/available")
+    suspend fun getAvailableServices(): ServicesAvailableResponse
+
     @GET("customer/dashboard")
     suspend fun getDashboard(): DashboardResponse
 
@@ -45,7 +56,57 @@ interface AbspayApiService {
     suspend fun updatePreferences(@Body body: PreferencesRequest): GenericSuccessResponse
 
     @GET("wallet")
-    suspend fun getWallet(): WalletResponse
+    suspend fun getWallet(
+        @Query("preset") preset: String? = null,
+        @Query("from") from: String? = null,
+        @Query("to") to: String? = null,
+        @Query("ledgerCategory") ledgerCategory: String? = null,
+        @Query("status") status: String? = null,
+        @Query("search") search: String? = null,
+        @Query("limit") limit: Int = 80
+    ): WalletResponse
+
+    @Streaming
+    @GET("wallet/reports/export")
+    suspend fun exportWalletReport(
+        @Query("format") format: String = "csv",
+        @Query("preset") preset: String? = null,
+        @Query("from") from: String? = null,
+        @Query("to") to: String? = null,
+        @Query("ledgerCategory") ledgerCategory: String? = null,
+        @Query("status") status: String? = null,
+        @Query("search") search: String? = null
+    ): ResponseBody
+
+    @GET("reports/transactions")
+    suspend fun getTransactionReports(
+        @Query("serviceCategory") serviceCategory: String? = null,
+        @Query("status") status: String? = null,
+        @Query("transactionId") transactionId: String? = null,
+        @Query("mobileNumber") mobileNumber: String? = null,
+        @Query("operator") operator: String? = null,
+        @Query("preset") preset: String? = null,
+        @Query("from") from: String? = null,
+        @Query("to") to: String? = null,
+        @Query("limit") limit: Int = 80
+    ): TransactionsListResponse
+
+    @Streaming
+    @GET("reports/transactions/export")
+    suspend fun exportTransactionReports(
+        @Query("format") format: String = "csv",
+        @Query("serviceCategory") serviceCategory: String? = null,
+        @Query("status") status: String? = null,
+        @Query("transactionId") transactionId: String? = null,
+        @Query("mobileNumber") mobileNumber: String? = null,
+        @Query("operator") operator: String? = null,
+        @Query("preset") preset: String? = null,
+        @Query("from") from: String? = null,
+        @Query("to") to: String? = null
+    ): ResponseBody
+
+    @GET("commissions/summary")
+    suspend fun getCommissionSummary(): CommissionSummaryResponse
 
     @GET("transactions")
     suspend fun getTransactions(
@@ -55,6 +116,13 @@ interface AbspayApiService {
 
     @GET("transactions/{id}/receipt")
     suspend fun getTransactionReceipt(@Path("id") id: String): ReceiptResponse
+
+    @Streaming
+    @GET("transactions/{id}/receipt")
+    suspend fun downloadTransactionReceiptPdf(
+        @Path("id") id: String,
+        @Query("format") format: String = "pdf"
+    ): ResponseBody
 
     @POST("recharge/mobile")
     suspend fun rechargeMobile(

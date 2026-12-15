@@ -7,12 +7,12 @@ const config = require('../config/env');
 
 async function executeUpstreamRecharge({ serviceType, subscriberNumber, operatorCode, circleCode, amountPaise, referenceId, sandbox = false }) {
   if (sandbox) {
-    // Explicit Sandbox Mode for Master Recharge API testing ONLY (never used for live production customer txns)
     return {
       status: 'pending',
       providerCode: 'abspay_sandbox',
       providerTxnId: `SBX_${referenceId}`,
       operatorRef: null,
+      providerChargePaise: 0,
       sandbox: true,
       raw: { message: 'Accepted in sandbox queue; awaiting webhook simulation' }
     };
@@ -56,9 +56,10 @@ async function executeUpstreamRecharge({ serviceType, subscriberNumber, operator
 
   return {
     status: mappedStatus,
-    providerCode: data.providerCode || 'recharge_primary',
+    providerCode: data.providerCode || 'recharge_provider_primary',
     providerTxnId: data.txnId || data.orderId || referenceId,
     operatorRef: data.operatorRef || null,
+    providerChargePaise: Math.max(0, Math.round(Number(data.providerCharge || 0) * 100)),
     raw: data
   };
 }
@@ -126,9 +127,57 @@ async function executeBbpsPayment({ category, billerId, consumerNumber, amountPa
 
   return {
     status: mappedStatus,
-    providerCode: 'bbps_primary',
+    providerCode: 'bbps_provider_primary',
     providerTxnId: data.txnId || referenceId,
     operatorRef: data.bbpsRefId || bbpsRefId || null,
+    providerChargePaise: Math.max(0, Math.round(Number(data.providerCharge || 0) * 100)),
+    raw: data
+  };
+}
+
+/**
+ * Strictly checks upstream provider status before allowing Admin reconciliation
+ * to mark a pending/uncertain transaction as success or failed.
+ */
+async function verifyUpstreamTransactionStatus(txn) {
+  const isBill = txn.txn_type === 'bill_payment';
+  const baseUrl = isBill ? config.bbpsProvider.url : config.rechargeProvider.url;
+  const apiKey = isBill ? config.bbpsProvider.apiKey : config.rechargeProvider.apiKey;
+
+  if (!baseUrl || !apiKey) {
+    const err = new Error('Upstream provider verification credentials are not configured. Cannot mark transaction successful without provider confirmation.');
+    err.statusCode = 503;
+    throw err;
+  }
+
+  const response = await fetch(
+    `${baseUrl.replace(/\/$/, '')}/status?clientRefId=${encodeURIComponent(txn.reference_id)}`,
+    {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        ...(isBill && config.bbpsProvider.agentId ? { 'X-BBPS-Agent-Id': config.bbpsProvider.agentId } : {})
+      }
+    }
+  );
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw Object.assign(new Error(data.message || `Provider status check failed (${response.status})`), { statusCode: 502 });
+  }
+
+  const normalized = String(data.status || '').toUpperCase();
+  const verifiedStatus = normalized === 'SUCCESS'
+    ? 'success'
+    : normalized === 'FAILED'
+      ? 'failed'
+      : 'pending';
+
+  return {
+    verifiedStatus,
+    providerTxnId: data.txnId || txn.provider_txn_id || null,
+    operatorRef: data.operatorRef || data.bbpsRefId || txn.operator_ref || null,
+    providerChargePaise: Math.max(0, Math.round(Number(data.providerCharge || 0) * 100)),
     raw: data
   };
 }
@@ -198,6 +247,7 @@ module.exports = {
   executeUpstreamRecharge,
   fetchBbpsBill,
   executeBbpsPayment,
+  verifyUpstreamTransactionStatus,
   createPaymentGatewayOrder,
   verifyGatewayPaymentSignature,
   verifyGatewayWebhookSignature

@@ -26,6 +26,8 @@ import com.example.ui.theme.AbspaySuccess
 import com.example.ui.theme.AbspayWarning
 import java.util.Locale
 
+private fun fmtInr(paise: Long): String = String.format(Locale.US, "%.2f", paise / 100.0)
+
 @Composable
 fun RetailerHubScreen(
     uiState: AbspayUiState,
@@ -147,6 +149,30 @@ fun RetailerHubScreen(
             }
         }
 
+        // Commission Summary System (Today / Month / Lifetime + Payouts)
+        uiState.commissionSummary?.let { comm ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Card(modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("Today Comm", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("₹${fmtInr(comm.summary.todayCommissionPaise)}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AbspaySuccess)
+                    }
+                }
+                Card(modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("Month Comm", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("₹${fmtInr(comm.summary.monthCommissionPaise)}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AbspaySuccess)
+                    }
+                }
+                Card(modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("Lifetime", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("₹${fmtInr(comm.summary.lifetimeCommissionPaise)}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+
         // POS Metrics Row
         uiState.retailerOverview?.let { overview ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -159,7 +185,7 @@ fun RetailerHubScreen(
                         Text("POS Volume", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "₹${String.format(Locale.US, "%.2f", overview.stats.totalVolumePaise / 100.0)}",
+                            text = "₹${fmtInr(overview.stats.totalVolumePaise)}",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -174,7 +200,7 @@ fun RetailerHubScreen(
                         Text("Commission Earned", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "₹${String.format(Locale.US, "%.2f", overview.stats.totalCommissionPaise / 100.0)}",
+                            text = "₹${fmtInr(overview.stats.totalCommissionPaise)}",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = AbspaySuccess
@@ -183,13 +209,21 @@ fun RetailerHubScreen(
                 }
             }
 
-            // Active Retailer Commission Slabs
+            // Active Retailer Commission Slabs & User Overrides
             Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Percent, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Retailer Commission Slabs", style = MaterialTheme.typography.titleMedium)
+                    }
+                    uiState.commissionSummary?.userOverrides?.forEach { ov ->
+                        HorizontalDivider()
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Custom Override: ${ov.serviceType.uppercase()} • ${ov.operatorCode}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            val suffix = if (ov.commissionMode == "percent") "%" else " ₹"
+                            Text("+${ov.rateValue}$suffix", color = AbspaySuccess, fontWeight = FontWeight.Bold)
+                        }
                     }
                     if (overview.commissionRates.isEmpty()) {
                         Text(
@@ -221,6 +255,25 @@ fun RetailerHubScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Commission Payout History (Verified Success Only)
+        uiState.commissionSummary?.history?.takeIf { it.isNotEmpty() }?.let { payouts ->
+            Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Verified Commission History", style = MaterialTheme.typography.titleMedium)
+                    payouts.take(8).forEach { p ->
+                        HorizontalDivider()
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${p.serviceType.uppercase()} • ${p.operatorCode}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text("Txn: ${p.txnReferenceId} (₹${fmtInr(p.txnAmountPaise)})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text("+₹${fmtInr(p.commissionPaise)}", style = MaterialTheme.typography.titleSmall, color = AbspaySuccess, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -322,7 +375,7 @@ fun RetailerHubScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text("₹${String.format(Locale.US, "%.2f", s.amountPaise / 100.0)} -> ${s.bankAccountMasked}", style = MaterialTheme.typography.bodyMedium)
+                            Text("₹${fmtInr(s.amountPaise)} -> ${s.bankAccountMasked}", style = MaterialTheme.typography.bodyMedium)
                             Text("${s.ifscCode} • ${s.utrNumber ?: "Pending UTR"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text(s.status.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)

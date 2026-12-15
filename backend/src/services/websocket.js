@@ -2,6 +2,7 @@ const WebSocket = require('ws');
 const jwt = require('jsonwebtoken');
 const config = require('../config/env');
 
+const ADMIN_ROLES = ['super_admin', 'admin', 'finance_manager', 'support_manager', 'api_manager'];
 let wss = null;
 
 function initWebSocketServer(httpServer) {
@@ -31,7 +32,7 @@ function broadcastEvent(event) {
   const payload = JSON.stringify({ ...event, ts: new Date().toISOString() });
   for (const client of wss.clients) {
     if (client.readyState !== WebSocket.OPEN || !client.user) continue;
-    const isAdmin = ['super_admin', 'company_admin'].includes(client.user.role);
+    const isAdmin = ADMIN_ROLES.includes(client.user.role);
     if (isAdmin || (event.userId && event.userId === client.user.sub)) {
       client.send(payload);
     }

@@ -17,6 +17,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.theme.AbspaySuccess
+import java.util.Locale
 
 @Composable
 fun RechargeScreen(
@@ -26,26 +27,27 @@ fun RechargeScreen(
     onFetchBill: (category: String, billerId: String, consumerNumber: String) -> Unit,
     onPayBill: (category: String, billerId: String, consumerNumber: String, amount: String) -> Unit
 ) {
-    val allCategories = listOf(
-        "mobile" to "Mobile",
-        "dth" to "DTH",
-        "electricity" to "Electricity",
-        "gas" to "Gas",
-        "water" to "Water",
-        "broadband" to "Broadband",
-        "fastag" to "FASTag",
-        "insurance" to "Insurance",
-        "loan" to "Loan EMI"
-    )
-    var selectedCategory by remember(initialServiceCode) {
-        mutableStateOf(if (initialServiceCode.isNotBlank()) initialServiceCode else "mobile")
+    val availableServices = uiState.enabledServices
+
+    var selectedServiceCode by remember(initialServiceCode, availableServices) {
+        val preferred = if (initialServiceCode.isNotBlank() && availableServices.any { it.serviceCode == initialServiceCode }) {
+            initialServiceCode
+        } else {
+            availableServices.firstOrNull()?.serviceCode ?: ""
+        }
+        mutableStateOf(preferred)
     }
-    var mobileMode by remember { mutableStateOf("prepaid") }
-    var operatorCode by remember(selectedCategory) {
-        mutableStateOf(if (selectedCategory == "dth") "TATASKY" else "JIO")
+
+    val selectedService = availableServices.firstOrNull { it.serviceCode == selectedServiceCode }
+        ?: availableServices.firstOrNull()
+
+    var operatorCode by remember(selectedService?.serviceCode) {
+        mutableStateOf(selectedService?.operators?.firstOrNull()?.operatorCode ?: "")
     }
     var subscriberOrConsumer by remember { mutableStateOf("") }
-    var billerId by remember { mutableStateOf("") }
+    var billerId by remember(selectedService?.serviceCode) {
+        mutableStateOf(selectedService?.operators?.firstOrNull()?.operatorCode ?: "")
+    }
     var amountStr by remember { mutableStateOf("") }
 
     Column(
@@ -61,22 +63,6 @@ fun RechargeScreen(
             style = MaterialTheme.typography.headlineMedium
         )
 
-        // Category selector chips
-        @OptIn(ExperimentalLayoutApi::class)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            allCategories.forEach { (code, label) ->
-                FilterChip(
-                    selected = selectedCategory == code,
-                    onClick = { selectedCategory = code },
-                    label = { Text(label) },
-                    modifier = Modifier.testTag("category_chip_$code")
-                )
-            }
-        }
-
         if (!uiState.bannerError.isNullOrBlank()) {
             Surface(color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f), shape = RoundedCornerShape(12.dp)) {
                 Text(uiState.bannerError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
@@ -88,6 +74,37 @@ fun RechargeScreen(
             }
         }
 
+        if (selectedService == null) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Text(
+                    text = "No services are currently enabled by Master Admin with an active provider for your retailer account.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(20.dp)
+                )
+            }
+            return@Column
+        }
+
+        // Dynamic Admin-Enabled Service Category Chips
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            availableServices.forEach { svc ->
+                FilterChip(
+                    selected = selectedService.serviceCode == svc.serviceCode,
+                    onClick = { selectedServiceCode = svc.serviceCode },
+                    label = { Text(svc.displayName) },
+                    modifier = Modifier.testTag("category_chip_${svc.serviceCode}")
+                )
+            }
+        }
+
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -96,38 +113,29 @@ fun RechargeScreen(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (selectedCategory == "mobile" || selectedCategory == "dth") {
-                    if (selectedCategory == "mobile") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            FilterChip(
-                                selected = mobileMode == "prepaid",
-                                onClick = { mobileMode = "prepaid" },
-                                label = { Text("Prepaid") }
-                            )
-                            FilterChip(
-                                selected = mobileMode == "postpaid",
-                                onClick = { mobileMode = "postpaid" },
-                                label = { Text("Postpaid") }
-                            )
-                        }
-                    }
+                val minInr = String.format(Locale.US, "%.0f", selectedService.minAmountPaise / 100.0)
+                val maxInr = String.format(Locale.US, "%.0f", selectedService.maxAmountPaise / 100.0)
+                Text(
+                    text = "${selectedService.displayName} • Limits: ₹$minInr – ₹$maxInr",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
 
-                    val operators = if (selectedCategory == "dth") {
-                        listOf("TATASKY", "AIRTELDTH", "DISHTV", "SUNDIRECT", "D2H")
-                    } else {
-                        listOf("JIO", "AIRTEL", "VI", "BSNL")
-                    }
+                val isRechargeCategory = selectedService.serviceCode in listOf("mobile_prepaid", "mobile_postpaid", "dth")
 
-                    Text("Select Operator", style = MaterialTheme.typography.labelLarge)
-                    @OptIn(ExperimentalLayoutApi::class)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        operators.forEach { op ->
-                            FilterChip(
-                                selected = operatorCode == op,
-                                onClick = { operatorCode = op },
-                                label = { Text(op) },
-                                modifier = Modifier.testTag("operator_chip_$op")
-                            )
+                if (isRechargeCategory) {
+                    if (selectedService.operators.isNotEmpty()) {
+                        Text("Select Active Operator", style = MaterialTheme.typography.labelLarge)
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            selectedService.operators.forEach { op ->
+                                FilterChip(
+                                    selected = operatorCode == op.operatorCode,
+                                    onClick = { operatorCode = op.operatorCode },
+                                    label = { Text(op.operatorName) },
+                                    modifier = Modifier.testTag("operator_chip_${op.operatorCode}")
+                                )
+                            }
                         }
                     }
 
@@ -135,7 +143,7 @@ fun RechargeScreen(
                         value = subscriberOrConsumer,
                         onValueChange = { subscriberOrConsumer = it },
                         label = {
-                            Text(if (selectedCategory == "dth") "DTH Subscriber ID" else "10-digit Mobile Number")
+                            Text(if (selectedService.serviceCode == "dth") "DTH Subscriber ID" else "10-digit Mobile Number")
                         },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -157,10 +165,14 @@ fun RechargeScreen(
 
                     Button(
                         onClick = {
-                            val svc = if (selectedCategory == "dth") "dth" else mobileMode
-                            onSubmitRecharge(svc, operatorCode, subscriberOrConsumer, amountStr)
+                            val svcType = when (selectedService.serviceCode) {
+                                "dth" -> "dth"
+                                "mobile_postpaid" -> "postpaid"
+                                else -> "prepaid"
+                            }
+                            onSubmitRecharge(svcType, operatorCode, subscriberOrConsumer, amountStr)
                         },
-                        enabled = !uiState.isBusy,
+                        enabled = !uiState.isBusy && operatorCode.isNotBlank(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
@@ -171,11 +183,22 @@ fun RechargeScreen(
                         Text(stringResource(id = R.string.proceed_pay))
                     }
                 } else {
-                    // BBPS Bill Payments (Electricity, Gas, Water, Broadband, FASTag, Insurance, Loan)
-                    Text(
-                        text = "BBPS ${selectedCategory.uppercase()} Payment",
-                        style = MaterialTheme.typography.titleMedium
-                    )
+                    // BBPS Bill Payments (Electricity, Gas, Water, Broadband, Landline, FASTag, Insurance, Loan)
+                    if (selectedService.operators.isNotEmpty()) {
+                        Text("Available Billers", style = MaterialTheme.typography.labelLarge)
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            selectedService.operators.forEach { op ->
+                                FilterChip(
+                                    selected = billerId == op.operatorCode,
+                                    onClick = { billerId = op.operatorCode },
+                                    label = { Text(op.operatorName) },
+                                    modifier = Modifier.testTag("biller_chip_${op.operatorCode}")
+                                )
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = billerId,
                         onValueChange = { billerId = it },
@@ -219,18 +242,20 @@ fun RechargeScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(
-                            onClick = { onFetchBill(selectedCategory, billerId, subscriberOrConsumer) },
-                            enabled = !uiState.isBusy,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp)
-                                .testTag("fetch_bill_button")
-                        ) {
-                            Text(stringResource(id = R.string.fetch_bill))
+                        if (selectedService.billFetchSupported) {
+                            OutlinedButton(
+                                onClick = { onFetchBill(selectedService.serviceCode, billerId, subscriberOrConsumer) },
+                                enabled = !uiState.isBusy,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("fetch_bill_button")
+                            ) {
+                                Text(stringResource(id = R.string.fetch_bill))
+                            }
                         }
                         Button(
-                            onClick = { onPayBill(selectedCategory, billerId, subscriberOrConsumer, amountStr) },
+                            onClick = { onPayBill(selectedService.serviceCode, billerId, subscriberOrConsumer, amountStr) },
                             enabled = !uiState.isBusy,
                             modifier = Modifier
                                 .weight(1f)

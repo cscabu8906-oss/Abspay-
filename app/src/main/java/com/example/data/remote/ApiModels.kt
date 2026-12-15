@@ -45,12 +45,32 @@ data class VerifyOtpRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class ForgotPasswordRequest(
+    val channel: String,
+    val recipient: String
+)
+
+@JsonClass(generateAdapter = true)
+data class ResetPasswordRequest(
+    val channel: String,
+    val recipient: String,
+    val otp: String,
+    val newPassword: String
+)
+
+@JsonClass(generateAdapter = true)
+data class GenericMessageResponse(
+    val success: Boolean = false,
+    val message: String? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class UserProfileDto(
     val id: String,
     val fullName: String = "",
     val mobile: String? = null,
     val email: String? = null,
-    val role: String = "customer",
+    val role: String = "retailer",
     val kycStatus: String = "pending",
     val preferredLanguage: String = "en",
     val walletBalancePaise: Long = 0L
@@ -60,6 +80,8 @@ data class UserProfileDto(
 data class VerifyOtpResponse(
     val success: Boolean = false,
     val token: String = "",
+    val refreshToken: String? = null,
+    val expiresInSeconds: Int? = null,
     val user: UserProfileDto? = null
 )
 
@@ -68,6 +90,7 @@ data class TransactionDto(
     val id: String,
     @Json(name = "reference_id") val referenceId: String = "",
     @Json(name = "txn_type") val txnType: String = "",
+    @Json(name = "service_code") val serviceCode: String? = null,
     @Json(name = "amount_paise") val amountPaise: Long = 0L,
     @Json(name = "fee_paise") val feePaise: Long = 0L,
     @Json(name = "commission_paise") val commissionPaise: Long = 0L,
@@ -77,6 +100,12 @@ data class TransactionDto(
     @Json(name = "provider_txn_id") val providerTxnId: String? = null,
     @Json(name = "operator_ref") val operatorRef: String? = null,
     @Json(name = "failure_reason") val failureReason: String? = null,
+    @Json(name = "subscriber_number") val subscriberNumber: String? = null,
+    @Json(name = "operator_code") val operatorCode: String? = null,
+    @Json(name = "bill_category") val billCategory: String? = null,
+    @Json(name = "biller_id") val billerId: String? = null,
+    @Json(name = "biller_name") val billerName: String? = null,
+    @Json(name = "consumer_number") val consumerNumber: String? = null,
     @Json(name = "created_at") val createdAt: String = ""
 )
 
@@ -91,11 +120,63 @@ data class OfferDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class RefundSummaryDto(
+    val count: Int = 0,
+    val totalAmountPaise: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class DashboardSummaryDto(
+    val availableWalletBalancePaise: Long = 0L,
+    val totalWalletCreditPaise: Long = 0L,
+    val totalWalletDebitPaise: Long = 0L,
+    val totalRechargePaise: Long = 0L,
+    val totalRechargeCount: Int = 0,
+    val totalBillPaymentPaise: Long = 0L,
+    val totalBillPaymentCount: Int = 0,
+    val successfulTransactionsCount: Int = 0,
+    val pendingTransactionsCount: Int = 0,
+    val failedTransactionsCount: Int = 0,
+    val totalCommissionEarnedPaise: Long = 0L,
+    val refundSummary: RefundSummaryDto = RefundSummaryDto()
+)
+
+@JsonClass(generateAdapter = true)
+data class AvailableOperatorDto(
+    val operatorCode: String = "",
+    val operatorName: String = "",
+    val minAmountPaise: Long = 1000L,
+    val maxAmountPaise: Long = 5000000L
+)
+
+@JsonClass(generateAdapter = true)
+data class AvailableServiceDto(
+    val serviceCode: String = "",
+    val displayName: String = "",
+    val category: String = "",
+    val providerCode: String = "",
+    val providerName: String = "",
+    val billFetchSupported: Boolean = false,
+    val b2bApiEnabled: Boolean = true,
+    val minAmountPaise: Long = 1000L,
+    val maxAmountPaise: Long = 5000000L,
+    val dailyLimitPaise: Long = 25000000L,
+    val operators: List<AvailableOperatorDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ServicesAvailableResponse(
+    val services: List<AvailableServiceDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
 data class DashboardResponse(
     val profile: UserProfileDto,
+    val summary: DashboardSummaryDto? = null,
     val unreadNotifications: Int = 0,
     val recentTransactions: List<TransactionDto> = emptyList(),
-    val offers: List<OfferDto> = emptyList()
+    val offers: List<OfferDto> = emptyList(),
+    val enabledServices: List<AvailableServiceDto> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
@@ -105,19 +186,35 @@ data class PreferencesRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class WalletSummaryDto(
+    val availableBalancePaise: Long = 0L,
+    val totalCreditPaise: Long = 0L,
+    val totalDebitPaise: Long = 0L,
+    val totalCommissionPaise: Long = 0L,
+    val totalRefundPaise: Long = 0L,
+    val pendingTransactionsCount: Int = 0,
+    val pendingAmountPaise: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
 data class WalletLedgerEntryDto(
     val id: String,
     @Json(name = "entry_type") val entryType: String = "",
+    @Json(name = "ledger_category") val ledgerCategory: String = "",
     @Json(name = "amount_paise") val amountPaise: Long = 0L,
     @Json(name = "balance_before_paise") val balanceBeforePaise: Long = 0L,
     @Json(name = "balance_after_paise") val balanceAfterPaise: Long = 0L,
     val narration: String = "",
+    @Json(name = "reference_number") val referenceNumber: String? = null,
+    val status: String = "completed",
+    @Json(name = "audit_reason") val auditReason: String? = null,
     @Json(name = "created_at") val createdAt: String = ""
 )
 
 @JsonClass(generateAdapter = true)
 data class WalletResponse(
     val walletBalancePaise: Long = 0L,
+    val summary: WalletSummaryDto? = null,
     val ledger: List<WalletLedgerEntryDto> = emptyList()
 )
 
@@ -147,6 +244,45 @@ data class ReceiptDataDto(
 @JsonClass(generateAdapter = true)
 data class ReceiptResponse(
     val receipt: ReceiptDataDto
+)
+
+@JsonClass(generateAdapter = true)
+data class CommissionTotalsDto(
+    val todayCommissionPaise: Long = 0L,
+    val monthCommissionPaise: Long = 0L,
+    val lifetimeCommissionPaise: Long = 0L,
+    val payoutCount: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class CommissionOverrideDto(
+    val id: String = "",
+    @Json(name = "service_type") val serviceType: String = "",
+    @Json(name = "operator_code") val operatorCode: String = "ALL",
+    @Json(name = "commission_mode") val commissionMode: String = "percent",
+    @Json(name = "rate_value") val rateValue: Double = 0.0
+)
+
+@JsonClass(generateAdapter = true)
+data class CommissionPayoutDto(
+    val id: String = "",
+    @Json(name = "reference_id") val referenceId: String = "",
+    @Json(name = "service_type") val serviceType: String = "",
+    @Json(name = "operator_code") val operatorCode: String = "",
+    @Json(name = "commission_mode") val commissionMode: String = "percent",
+    @Json(name = "rate_value") val rateValue: Double = 0.0,
+    @Json(name = "commission_paise") val commissionPaise: Long = 0L,
+    @Json(name = "txn_reference_id") val txnReferenceId: String = "",
+    @Json(name = "txn_amount_paise") val txnAmountPaise: Long = 0L,
+    @Json(name = "created_at") val createdAt: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class CommissionSummaryResponse(
+    val summary: CommissionTotalsDto = CommissionTotalsDto(),
+    val rules: List<CommissionRuleDto> = emptyList(),
+    val userOverrides: List<CommissionOverrideDto> = emptyList(),
+    val history: List<CommissionPayoutDto> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
@@ -308,6 +444,7 @@ data class ServiceCatalogItemDto(
 data class WebsiteBootstrapResponse(
     val brand: String = "ABSPAY",
     val tagline: String = "",
+    val publicCompanyInfoEnabled: Boolean = true,
     val offers: List<OfferDto> = emptyList(),
     val services: List<ServiceCatalogItemDto> = emptyList()
 )
@@ -414,5 +551,3 @@ data class PasswordLoginRequest(
     val appVersion: String,
     val fcmToken: String? = null
 )
-
-

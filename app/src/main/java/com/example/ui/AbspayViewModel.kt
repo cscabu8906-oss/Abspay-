@@ -11,9 +11,11 @@ import com.example.data.remote.*
 import com.example.util.ReceiptPdfGenerator
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 sealed interface AuthSessionState {
@@ -31,25 +33,30 @@ data class AbspayUiState(
     val isBusy: Boolean = false,
     val bannerError: String? = null,
     val bannerSuccess: String? = null,
-    // OTP login state
+    // OTP & Password Reset state
     val otpSent: Boolean = false,
+    val resetOtpSent: Boolean = false,
     val otpCooldownSeconds: Int = 0,
     // Authenticated data from Hostinger VPS PostgreSQL
     val profile: UserProfileDto? = null,
+    val dashboardSummary: DashboardSummaryDto? = null,
+    val enabledServices: List<AvailableServiceDto> = emptyList(),
     val unreadNotifications: Int = 0,
     val recentTransactions: List<TransactionDto> = emptyList(),
     val allTransactions: List<TransactionDto> = emptyList(),
     val offers: List<OfferDto> = emptyList(),
     val walletBalancePaise: Long = 0L,
+    val walletSummary: WalletSummaryDto? = null,
     val walletLedger: List<WalletLedgerEntryDto> = emptyList(),
+    val commissionSummary: CommissionSummaryResponse? = null,
     val notifications: List<NotificationDto> = emptyList(),
     val devices: List<DeviceDto> = emptyList(),
     val tickets: List<SupportTicketDto> = emptyList(),
     val fetchedBillInfo: String? = null,
     val pendingGatewayOrder: PaymentOrderDto? = null,
-    // Shared Website Offers + Retailer Outlet Hub state
-    val websiteServices: List<ServiceCatalogItemDto> = emptyList(),
-    val websiteOffers: List<OfferDto> = emptyList(),
+    // Public basic company config flag & Retailer Outlet Hub state
+    val publicCompanyInfoEnabled: Boolean = true,
+    val publicTagline: String = "",
     val retailerOverview: B2bOverviewResponse? = null
 )
 
@@ -76,11 +83,23 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                     AuthSessionState.Authenticated
                 }
                 _uiState.update {
-                    it.copy(
-                        sessionState = session,
-                        language = lang,
-                        apiBaseUrl = baseUrl
-                    )
+                    if (session == AuthSessionState.Unauthenticated && it.sessionState == AuthSessionState.Authenticated) {
+                        AbspayUiState(
+                            sessionState = AuthSessionState.Unauthenticated,
+                            language = lang,
+                            apiBaseUrl = baseUrl,
+                            vpsReachable = it.vpsReachable,
+                            vpsStatusText = it.vpsStatusText,
+                            publicCompanyInfoEnabled = it.publicCompanyInfoEnabled,
+                            publicTagline = it.publicTagline
+                        )
+                    } else {
+                        it.copy(
+                            sessionState = session,
+                            language = lang,
+                            apiBaseUrl = baseUrl
+                        )
+                    }
                 }
                 if (session == AuthSessionState.Authenticated && _uiState.value.profile == null) {
                     refreshDashboard()
@@ -97,9 +116,8 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                 .onSuccess { boot ->
                     _uiState.update {
                         it.copy(
-                            websiteServices = boot.services,
-                            websiteOffers = boot.offers,
-                            offers = if (it.offers.isEmpty()) boot.offers else it.offers
+                            publicCompanyInfoEnabled = boot.publicCompanyInfoEnabled,
+                            publicTagline = boot.tagline
                         )
                     }
                 }
@@ -130,6 +148,7 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                 network.invalidate()
                 _uiState.update { it.copy(apiBaseUrl = trimmed, bannerSuccess = "VPS Endpoint updated") }
                 checkServerHealth()
+                loadWebsiteBootstrap()
             } else {
                 _uiState.update { it.copy(bannerError = "URL must start with https:// or http://") }
             }
@@ -193,6 +212,73 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun sendPasswordResetOtp(channel: String, recipient: String) {
+        if (recipient.isBlank()) {
+            _uiState.update { it.copy(bannerError = "Enter your registered mobile number or email") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, bannerError = null, bannerSuccess = null) }
+            val baseUrl = prefs.getApiBaseUrl()
+            runCatching {
+                network.api().forgotPassword(
+                    ForgotPasswordRequest(
+                        channel = channel,
+                        recipient = recipient.trim()
+                    )
+                )
+            }.onSuccess { res ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        resetOtpSent = true,
+                        otpCooldownSeconds = res.resendCooldownSeconds,
+                        bannerSuccess = "Password reset OTP sent via Hostinger VPS"
+                    )
+                }
+                startOtpCooldownTimer(res.resendCooldownSeconds)
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
+            }
+        }
+    }
+
+    fun resetPasswordWithOtp(channel: String, recipient: String, otp: String, newPassword: String, onDone: () -> Unit) {
+        if (otp.trim().length != 6) {
+            _uiState.update { it.copy(bannerError = "Enter the 6-digit reset OTP") }
+            return
+        }
+        if (newPassword.length < 8) {
+            _uiState.update { it.copy(bannerError = "New password must be at least 8 characters") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, bannerError = null, bannerSuccess = null) }
+            val baseUrl = prefs.getApiBaseUrl()
+            runCatching {
+                network.api().resetPassword(
+                    ResetPasswordRequest(
+                        channel = channel,
+                        recipient = recipient.trim(),
+                        otp = otp.trim(),
+                        newPassword = newPassword
+                    )
+                )
+            }.onSuccess { res ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        resetOtpSent = false,
+                        bannerSuccess = res.message ?: "Password updated. Please sign in."
+                    )
+                }
+                onDone()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
+            }
+        }
+    }
+
     private fun startOtpCooldownTimer(seconds: Int) {
         viewModelScope.launch {
             var remaining = seconds
@@ -231,7 +317,7 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }.onSuccess { res ->
                 if (res.token.isNotBlank()) {
-                    prefs.saveJwtToken(res.token)
+                    prefs.saveTokens(res.token, res.refreshToken)
                     _uiState.update {
                         it.copy(
                             isBusy = false,
@@ -298,14 +384,14 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }.onSuccess { res ->
                 if (res.token.isNotBlank()) {
-                    prefs.saveJwtToken(res.token)
+                    prefs.saveTokens(res.token, res.refreshToken)
                     _uiState.update {
                         it.copy(
                             isBusy = false,
                             profile = res.user,
                             walletBalancePaise = res.user?.walletBalancePaise ?: 0L,
                             sessionState = AuthSessionState.Authenticated,
-                            bannerSuccess = "Account created successfully"
+                            bannerSuccess = "Retailer account created successfully"
                         )
                     }
                     syncFcmTokenIfAvailable()
@@ -341,7 +427,7 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }.onSuccess { res ->
                 if (res.token.isNotBlank()) {
-                    prefs.saveJwtToken(res.token)
+                    prefs.saveTokens(res.token, res.refreshToken)
                     _uiState.update {
                         it.copy(
                             isBusy = false,
@@ -392,6 +478,8 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                     _uiState.update {
                         it.copy(
                             profile = dash.profile,
+                            dashboardSummary = dash.summary,
+                            enabledServices = dash.enabledServices,
                             unreadNotifications = dash.unreadNotifications,
                             recentTransactions = dash.recentTransactions,
                             offers = dash.offers,
@@ -399,6 +487,7 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
                     loadRetailerOverview()
+                    loadCommissionSummary()
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(bannerError = err.toFriendlyMessage(baseUrl)) }
@@ -406,13 +495,33 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun loadWallet() {
+    fun loadWallet(
+        preset: String? = null,
+        from: String? = null,
+        to: String? = null,
+        ledgerCategory: String? = null,
+        status: String? = null,
+        search: String? = null
+    ) {
         viewModelScope.launch {
             val baseUrl = prefs.getApiBaseUrl()
-            runCatching { network.api().getWallet() }
+            runCatching {
+                network.api().getWallet(
+                    preset = preset,
+                    from = from,
+                    to = to,
+                    ledgerCategory = ledgerCategory,
+                    status = status,
+                    search = search?.takeIf { it.isNotBlank() }
+                )
+            }
                 .onSuccess { w ->
                     _uiState.update {
-                        it.copy(walletBalancePaise = w.walletBalancePaise, walletLedger = w.ledger)
+                        it.copy(
+                            walletBalancePaise = w.walletBalancePaise,
+                            walletSummary = w.summary,
+                            walletLedger = w.ledger
+                        )
                     }
                 }
                 .onFailure { err ->
@@ -421,16 +530,113 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun loadTransactions(type: String? = null) {
+    fun exportWalletReport(
+        context: Context,
+        format: String,
+        preset: String? = null,
+        ledgerCategory: String? = null,
+        search: String? = null
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, bannerError = null) }
+            val baseUrl = prefs.getApiBaseUrl()
+            runCatching {
+                val bytes = withContext(Dispatchers.IO) {
+                    network.api().exportWalletReport(
+                        format = format,
+                        preset = preset,
+                        ledgerCategory = ledgerCategory,
+                        search = search?.takeIf { it.isNotBlank() }
+                    ).use { it.bytes() }
+                }
+                val ext = if (format == "pdf") "pdf" else "csv"
+                val mime = if (format == "pdf") "application/pdf" else "text/csv"
+                ReceiptPdfGenerator.shareDownloadedFile(
+                    context = context,
+                    fileName = "ABSPAY_Wallet_Report_${System.currentTimeMillis()}.$ext",
+                    mimeType = mime,
+                    bytes = bytes
+                )
+            }.onSuccess {
+                _uiState.update { it.copy(isBusy = false) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
+            }
+        }
+    }
+
+    fun loadTransactions(
+        serviceCategory: String? = null,
+        status: String? = null,
+        transactionId: String? = null,
+        mobileNumber: String? = null,
+        operator: String? = null,
+        preset: String? = null
+    ) {
         viewModelScope.launch {
             val baseUrl = prefs.getApiBaseUrl()
-            runCatching { network.api().getTransactions(type = type) }
+            runCatching {
+                network.api().getTransactionReports(
+                    serviceCategory = serviceCategory,
+                    status = status,
+                    transactionId = transactionId?.takeIf { it.isNotBlank() },
+                    mobileNumber = mobileNumber?.takeIf { it.isNotBlank() },
+                    operator = operator?.takeIf { it.isNotBlank() },
+                    preset = preset
+                )
+            }
                 .onSuccess { res ->
                     _uiState.update { it.copy(allTransactions = res.transactions) }
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(bannerError = err.toFriendlyMessage(baseUrl)) }
                 }
+        }
+    }
+
+    fun exportTransactionReport(
+        context: Context,
+        format: String,
+        serviceCategory: String? = null,
+        status: String? = null,
+        transactionId: String? = null,
+        mobileNumber: String? = null,
+        preset: String? = null
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, bannerError = null) }
+            val baseUrl = prefs.getApiBaseUrl()
+            runCatching {
+                val bytes = withContext(Dispatchers.IO) {
+                    network.api().exportTransactionReports(
+                        format = format,
+                        serviceCategory = serviceCategory,
+                        status = status,
+                        transactionId = transactionId?.takeIf { it.isNotBlank() },
+                        mobileNumber = mobileNumber?.takeIf { it.isNotBlank() },
+                        preset = preset
+                    ).use { it.bytes() }
+                }
+                val ext = if (format == "pdf") "pdf" else "csv"
+                val mime = if (format == "pdf") "application/pdf" else "text/csv"
+                ReceiptPdfGenerator.shareDownloadedFile(
+                    context = context,
+                    fileName = "ABSPAY_Transactions_${System.currentTimeMillis()}.$ext",
+                    mimeType = mime,
+                    bytes = bytes
+                )
+            }.onSuccess {
+                _uiState.update { it.copy(isBusy = false) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
+            }
+        }
+    }
+
+    fun loadCommissionSummary() {
+        viewModelScope.launch {
+            runCatching { network.api().getCommissionSummary() }
+                .onSuccess { res -> _uiState.update { it.copy(commissionSummary = res) } }
         }
     }
 
@@ -573,14 +779,29 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, bannerError = null) }
             val baseUrl = prefs.getApiBaseUrl()
-            runCatching { network.api().getTransactionReceipt(transactionId) }
-                .onSuccess { res ->
-                    _uiState.update { it.copy(isBusy = false) }
-                    ReceiptPdfGenerator.sharePdfReceipt(context, res.receipt)
+            runCatching {
+                val bytes = withContext(Dispatchers.IO) {
+                    network.api().downloadTransactionReceiptPdf(transactionId, "pdf").use { it.bytes() }
                 }
-                .onFailure { err ->
-                    _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
-                }
+                ReceiptPdfGenerator.shareDownloadedFile(
+                    context = context,
+                    fileName = "ABSPAY_Receipt_$transactionId.pdf",
+                    mimeType = "application/pdf",
+                    bytes = bytes
+                )
+            }.onSuccess {
+                _uiState.update { it.copy(isBusy = false) }
+            }.onFailure {
+                // Fallback to JSON receipt -> Android PdfDocument
+                runCatching { network.api().getTransactionReceipt(transactionId) }
+                    .onSuccess { res ->
+                        _uiState.update { it.copy(isBusy = false) }
+                        ReceiptPdfGenerator.sharePdfReceipt(context, res.receipt)
+                    }
+                    .onFailure { err ->
+                        _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
+                    }
+            }
         }
     }
 
@@ -652,7 +873,9 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                     language = it.language,
                     apiBaseUrl = it.apiBaseUrl,
                     vpsReachable = it.vpsReachable,
-                    vpsStatusText = it.vpsStatusText
+                    vpsStatusText = it.vpsStatusText,
+                    publicCompanyInfoEnabled = it.publicCompanyInfoEnabled,
+                    publicTagline = it.publicTagline
                 )
             }
         }

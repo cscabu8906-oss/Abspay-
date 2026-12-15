@@ -16,6 +16,7 @@ class SessionPreferences(private val context: Context) {
 
     companion object {
         private val KEY_JWT_TOKEN = stringPreferencesKey("jwt_token")
+        private val KEY_REFRESH_TOKEN = stringPreferencesKey("refresh_token")
         private val KEY_LANGUAGE = stringPreferencesKey("preferred_language")
         private val KEY_DEVICE_ID = stringPreferencesKey("device_id")
         private val KEY_API_BASE_URL = stringPreferencesKey("api_base_url")
@@ -23,6 +24,7 @@ class SessionPreferences(private val context: Context) {
     }
 
     val jwtTokenFlow: Flow<String?> = context.dataStore.data.map { it[KEY_JWT_TOKEN] }
+    val refreshTokenFlow: Flow<String?> = context.dataStore.data.map { it[KEY_REFRESH_TOKEN] }
     val languageFlow: Flow<String> = context.dataStore.data.map { it[KEY_LANGUAGE] ?: "en" }
     val apiBaseUrlFlow: Flow<String> = context.dataStore.data.map {
         it[KEY_API_BASE_URL] ?: BuildConfig.DEFAULT_API_BASE_URL
@@ -38,12 +40,26 @@ class SessionPreferences(private val context: Context) {
 
     suspend fun getJwtToken(): String? = jwtTokenFlow.first()
 
+    suspend fun getRefreshToken(): String? = refreshTokenFlow.first()
+
     suspend fun saveJwtToken(token: String) {
         context.dataStore.edit { it[KEY_JWT_TOKEN] = token }
     }
 
+    suspend fun saveTokens(accessToken: String, refreshToken: String?) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_JWT_TOKEN] = accessToken
+            if (!refreshToken.isNullOrBlank()) {
+                prefs[KEY_REFRESH_TOKEN] = refreshToken
+            }
+        }
+    }
+
     suspend fun clearSession() {
-        context.dataStore.edit { it.remove(KEY_JWT_TOKEN) }
+        context.dataStore.edit { prefs ->
+            prefs.remove(KEY_JWT_TOKEN)
+            prefs.remove(KEY_REFRESH_TOKEN)
+        }
     }
 
     suspend fun saveLanguage(lang: String) {

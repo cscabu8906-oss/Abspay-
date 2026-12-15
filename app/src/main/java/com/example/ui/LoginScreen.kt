@@ -39,10 +39,12 @@ fun LoginScreen(
     onRegisterUser: (fullName: String, shopName: String, mobile: String, email: String, password: String) -> Unit,
     onSendOtp: (channel: String, recipient: String) -> Unit,
     onVerifyOtp: (channel: String, recipient: String, otp: String, fullName: String) -> Unit,
+    onSendResetOtp: (channel: String, recipient: String) -> Unit,
+    onResetPassword: (channel: String, recipient: String, otp: String, newPassword: String, onDone: () -> Unit) -> Unit,
     onUpdateServerUrl: (String) -> Unit,
     onRefreshHealth: () -> Unit
 ) {
-    var authTab by remember { mutableStateOf("signin") } // "signin", "signup", "otp"
+    var authTab by remember { mutableStateOf("signin") } // "signin", "signup", "otp", "forgot"
 
     // Password Sign-In state
     var loginIdentifier by remember { mutableStateOf("") }
@@ -62,6 +64,13 @@ fun LoginScreen(
     var recipient by remember { mutableStateOf("") }
     var fullName by remember { mutableStateOf("") }
     var otpCode by remember { mutableStateOf("") }
+
+    // Forgot Password state
+    var resetChannel by remember { mutableStateOf("sms") }
+    var resetRecipient by remember { mutableStateOf("") }
+    var resetOtp by remember { mutableStateOf("") }
+    var resetNewPassword by remember { mutableStateOf("") }
+    var showResetPass by remember { mutableStateOf(false) }
 
     var showServerDialog by remember { mutableStateOf(false) }
 
@@ -231,7 +240,7 @@ fun LoginScreen(
                 }
             }
 
-            // Auth Mode Switcher: Sign In | Sign Up | OTP Login
+            // Auth Mode Switcher: Sign In | Sign Up | OTP Login | Forgot Password
             @OptIn(ExperimentalLayoutApi::class)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
@@ -254,6 +263,13 @@ fun LoginScreen(
                     label = { Text(stringResource(id = R.string.auth_tab_otp)) },
                     leadingIcon = { Icon(Icons.Default.Password, contentDescription = null) },
                     modifier = Modifier.testTag("auth_tab_otp")
+                )
+                FilterChip(
+                    selected = authTab == "forgot",
+                    onClick = { authTab = "forgot" },
+                    label = { Text(stringResource(id = R.string.auth_tab_forgot)) },
+                    leadingIcon = { Icon(Icons.Default.LockReset, contentDescription = null) },
+                    modifier = Modifier.testTag("auth_tab_forgot")
                 )
             }
 
@@ -323,6 +339,15 @@ fun LoginScreen(
                                 } else {
                                     Text(stringResource(id = R.string.auth_tab_signin))
                                 }
+                            }
+
+                            TextButton(
+                                onClick = { authTab = "forgot" },
+                                modifier = Modifier
+                                    .align(Alignment.End)
+                                    .testTag("forgot_password_link")
+                            ) {
+                                Text(stringResource(id = R.string.auth_tab_forgot))
                             }
                         }
 
@@ -516,6 +541,115 @@ fun LoginScreen(
                                         .testTag("verify_otp_button")
                                 ) {
                                     Text(stringResource(id = R.string.btn_verify_otp))
+                                }
+                            }
+                        }
+
+                        "forgot" -> {
+                            Text(
+                                text = stringResource(id = R.string.auth_forgot_title),
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                text = stringResource(id = R.string.auth_forgot_subtitle),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                FilterChip(
+                                    selected = resetChannel == "sms",
+                                    onClick = { resetChannel = "sms" },
+                                    label = { Text(stringResource(id = R.string.channel_sms)) },
+                                    leadingIcon = { Icon(Icons.Default.Sms, contentDescription = null) },
+                                    modifier = Modifier.testTag("reset_channel_sms")
+                                )
+                                FilterChip(
+                                    selected = resetChannel == "email",
+                                    onClick = { resetChannel = "email" },
+                                    label = { Text(stringResource(id = R.string.channel_email)) },
+                                    leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+                                    modifier = Modifier.testTag("reset_channel_email")
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = resetRecipient,
+                                onValueChange = { resetRecipient = it },
+                                label = { Text(stringResource(id = R.string.label_mobile_or_email)) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = if (resetChannel == "sms") KeyboardType.Phone else KeyboardType.Email
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("reset_recipient_input")
+                            )
+
+                            Button(
+                                onClick = { onSendResetOtp(resetChannel, resetRecipient) },
+                                enabled = !uiState.isBusy && uiState.otpCooldownSeconds == 0,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("send_reset_otp_button")
+                            ) {
+                                val txt = if (uiState.otpCooldownSeconds > 0) {
+                                    "Resend in ${uiState.otpCooldownSeconds}s"
+                                } else {
+                                    stringResource(id = R.string.btn_send_otp)
+                                }
+                                Text(txt)
+                            }
+
+                            if (uiState.resetOtpSent) {
+                                HorizontalDivider()
+                                OutlinedTextField(
+                                    value = resetOtp,
+                                    onValueChange = { if (it.length <= 6) resetOtp = it },
+                                    label = { Text(stringResource(id = R.string.label_enter_otp)) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("reset_otp_input")
+                                )
+
+                                OutlinedTextField(
+                                    value = resetNewPassword,
+                                    onValueChange = { resetNewPassword = it },
+                                    label = { Text(stringResource(id = R.string.label_new_password)) },
+                                    leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                                    trailingIcon = {
+                                        IconButton(onClick = { showResetPass = !showResetPass }) {
+                                            Icon(
+                                                imageVector = if (showResetPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                contentDescription = "Toggle password visibility"
+                                            )
+                                        }
+                                    },
+                                    visualTransformation = if (showResetPass) VisualTransformation.None else PasswordVisualTransformation(),
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("reset_new_password_input")
+                                )
+
+                                Button(
+                                    onClick = {
+                                        onResetPassword(resetChannel, resetRecipient, resetOtp, resetNewPassword) {
+                                            authTab = "signin"
+                                            resetOtp = ""
+                                            resetNewPassword = ""
+                                        }
+                                    },
+                                    enabled = !uiState.isBusy && resetOtp.length == 6 && resetNewPassword.length >= 8,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("submit_reset_password_button")
+                                ) {
+                                    Text(stringResource(id = R.string.btn_reset_password))
                                 }
                             }
                         }

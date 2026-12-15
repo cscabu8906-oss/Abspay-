@@ -31,11 +31,21 @@ import com.example.ui.theme.AbspaySuccess
 import com.example.ui.theme.AbspayWarning
 import java.util.Locale
 
-data class ServiceQuickItem(
-    val code: String,
-    val labelRes: Int,
-    val icon: ImageVector
-)
+private fun serviceIconFor(code: String): ImageVector = when (code) {
+    "mobile_prepaid", "mobile_postpaid", "mobile" -> Icons.Default.Smartphone
+    "dth" -> Icons.Default.Tv
+    "electricity" -> Icons.Default.Bolt
+    "gas" -> Icons.Default.LocalFireDepartment
+    "water" -> Icons.Default.WaterDrop
+    "broadband" -> Icons.Default.Wifi
+    "landline" -> Icons.Default.Phone
+    "fastag" -> Icons.Default.DirectionsCar
+    "insurance" -> Icons.Default.Shield
+    "loan" -> Icons.Default.AccountBalance
+    else -> Icons.Default.ReceiptLong
+}
+
+private fun formatPaise(paise: Long): String = String.format(Locale.US, "%.2f", paise / 100.0)
 
 @Composable
 fun HomeScreen(
@@ -47,17 +57,6 @@ fun HomeScreen(
     onRefresh: () -> Unit
 ) {
     val isSignedIn = uiState.sessionState == AuthSessionState.Authenticated
-    val services = listOf(
-        ServiceQuickItem("mobile", R.string.service_mobile, Icons.Default.Smartphone),
-        ServiceQuickItem("dth", R.string.service_dth, Icons.Default.Tv),
-        ServiceQuickItem("electricity", R.string.service_electricity, Icons.Default.Bolt),
-        ServiceQuickItem("gas", R.string.service_gas, Icons.Default.LocalFireDepartment),
-        ServiceQuickItem("water", R.string.service_water, Icons.Default.WaterDrop),
-        ServiceQuickItem("broadband", R.string.service_broadband, Icons.Default.Wifi),
-        ServiceQuickItem("fastag", R.string.service_fastag, Icons.Default.DirectionsCar),
-        ServiceQuickItem("insurance", R.string.service_insurance, Icons.Default.Shield),
-        ServiceQuickItem("loan", R.string.service_loan, Icons.Default.AccountBalance)
-    )
 
     LazyColumn(
         modifier = Modifier
@@ -78,7 +77,7 @@ fun HomeScreen(
                         text = if (isSignedIn) {
                             "Welcome, ${uiState.profile?.fullName?.ifBlank { "ABSPAY Retailer" } ?: "ABSPAY Retailer"}"
                         } else {
-                            "ABSPAY Retailer"
+                            "ABSPAY Retailer POS"
                         },
                         style = MaterialTheme.typography.titleLarge
                     )
@@ -87,7 +86,7 @@ fun HomeScreen(
                             val shop = uiState.retailerOverview?.retailerProfile?.shopName?.takeIf { it.isNotBlank() } ?: "RETAILER POS"
                             "$shop • Hostinger VPS Synced"
                         } else {
-                            stringResource(id = R.string.tagline)
+                            uiState.publicTagline.ifBlank { stringResource(id = R.string.tagline) }
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
@@ -103,30 +102,32 @@ fun HomeScreen(
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh Dashboard")
                     }
-                    BadgedBox(
-                        badge = {
-                            if (uiState.unreadNotifications > 0) {
-                                Badge { Text("${uiState.unreadNotifications}") }
+                    if (isSignedIn) {
+                        BadgedBox(
+                            badge = {
+                                if (uiState.unreadNotifications > 0) {
+                                    Badge { Text("${uiState.unreadNotifications}") }
+                                }
                             }
-                        }
-                    ) {
-                        IconButton(
-                            onClick = onNotificationsClick,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("notifications_bell_button")
                         ) {
-                            Icon(
-                                Icons.Default.Notifications,
-                                contentDescription = stringResource(id = R.string.notifications_label)
-                            )
+                            IconButton(
+                                onClick = onNotificationsClick,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("notifications_bell_button")
+                            ) {
+                                Icon(
+                                    Icons.Default.Notifications,
+                                    contentDescription = stringResource(id = R.string.notifications_label)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Hero Wallet / Website Banner Card
+        // Hero Wallet / Public Brand Banner Card
         item {
             Box(
                 modifier = Modifier
@@ -152,7 +153,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (isSignedIn) stringResource(id = R.string.wallet_balance) else "Hostinger VPS + PostgreSQL",
+                            text = if (isSignedIn) stringResource(id = R.string.wallet_balance) else "Hostinger VPS • Protected Retailer Portal",
                             style = MaterialTheme.typography.bodyLarge,
                             color = Color(0xFFBAE6FD)
                         )
@@ -175,7 +176,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.Bottom
                     ) {
                         if (isSignedIn) {
-                            val rupees = String.format(Locale.US, "%.2f", uiState.walletBalancePaise / 100.0)
+                            val rupees = formatPaise(uiState.walletBalancePaise)
                             Text(
                                 text = "₹$rupees",
                                 style = MaterialTheme.typography.displaySmall,
@@ -199,13 +200,13 @@ fun HomeScreen(
                         } else {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Retailer POS",
+                                    text = "Retailer Authentication Required",
                                     style = MaterialTheme.typography.titleLarge,
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Mobile, DTH & BBPS Commissions",
+                                    text = "Sign in to access Recharge, BBPS, Wallet & Commissions",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Color(0xFFBAE6FD)
                                 )
@@ -230,57 +231,134 @@ fun HomeScreen(
             }
         }
 
-        // Quick Services Grid (3x3)
+        if (!isSignedIn) {
+            if (uiState.publicCompanyInfoEnabled) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("ABSPAY Fintech Ecosystem", style = MaterialTheme.typography.titleMedium)
+                            }
+                            Text(
+                                text = "Centralized Hostinger VPS platform for Indian Mobile & DTH Recharges, BBPS Utility Bill Payments, immutable PostgreSQL Wallet Ledgers, and multi-language Retailer POS operations.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = stringResource(id = R.string.retailer_only_notice),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+            return@LazyColumn
+        }
+
+        // Real Database Dashboard KPI Grid
+        uiState.dashboardSummary?.let { summary ->
+            item {
+                Text("Live Account Overview", style = MaterialTheme.typography.titleMedium)
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KpiMiniCard("Wallet Credit", "₹${formatPaise(summary.totalWalletCreditPaise)}", AbspaySuccess, Modifier.weight(1f))
+                        KpiMiniCard("Wallet Debit", "₹${formatPaise(summary.totalWalletDebitPaise)}", AbspayError, Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KpiMiniCard("Recharges (${summary.totalRechargeCount})", "₹${formatPaise(summary.totalRechargePaise)}", MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                        KpiMiniCard("Bill Pay (${summary.totalBillPaymentCount})", "₹${formatPaise(summary.totalBillPaymentPaise)}", MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KpiMiniCard("Commission", "₹${formatPaise(summary.totalCommissionEarnedPaise)}", AbspaySuccess, Modifier.weight(1f))
+                        KpiMiniCard("Refunds (${summary.refundSummary.count})", "₹${formatPaise(summary.refundSummary.totalAmountPaise)}", AbspayWarning, Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KpiMiniCard("Success", "${summary.successfulTransactionsCount}", AbspaySuccess, Modifier.weight(1f))
+                        KpiMiniCard("Pending", "${summary.pendingTransactionsCount}", AbspayWarning, Modifier.weight(1f))
+                        KpiMiniCard("Failed", "${summary.failedTransactionsCount}", AbspayError, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        // Dynamic Admin-Enabled Quick Services Grid
         item {
             Text(
                 text = stringResource(id = R.string.quick_services),
                 style = MaterialTheme.typography.titleMedium
             )
             Spacer(modifier = Modifier.height(10.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                services.chunked(3).forEach { rowItems ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        rowItems.forEach { item ->
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 1.dp,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { onServiceSelected(item.code) }
-                                    .testTag("service_tile_${item.code}")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+            if (uiState.enabledServices.isEmpty()) {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Text(
+                        text = "No recharge or bill payment services are currently active for your account. Contact ABSPAY Master Admin.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    uiState.enabledServices.chunked(3).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowItems.forEach { svc ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 1.dp,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { onServiceSelected(svc.serviceCode) }
+                                        .testTag("service_tile_${svc.serviceCode}")
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primaryContainer),
-                                        contentAlignment = Alignment.Center
+                                    Column(
+                                        modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        Icon(
-                                            imageVector = item.icon,
-                                            contentDescription = stringResource(id = item.labelRes),
-                                            tint = MaterialTheme.colorScheme.primary
+                                        Box(
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = serviceIconFor(svc.serviceCode),
+                                                contentDescription = svc.displayName,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text(
+                                            text = svc.displayName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text(
-                                        text = stringResource(id = item.labelRes),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                 }
+                            }
+                            repeat(3 - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
@@ -288,7 +366,7 @@ fun HomeScreen(
             }
         }
 
-        // Website-Synced Offers & Cashback
+        // Offers & Cashback
         if (uiState.offers.isNotEmpty()) {
             item {
                 Text(
@@ -363,6 +441,21 @@ fun HomeScreen(
 }
 
 @Composable
+private fun KpiMiniCard(label: String, value: String, accentColor: Color, modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = accentColor)
+        }
+    }
+}
+
+@Composable
 fun TransactionRowCard(
     txn: TransactionDto,
     onDownloadReceipt: ((String) -> Unit)?
@@ -372,6 +465,11 @@ fun TransactionRowCard(
         "failed", "refunded" -> AbspayError
         else -> AbspayWarning
     }
+    val subLabel = listOfNotNull(
+        txn.operatorCode ?: txn.billerName,
+        txn.subscriberNumber ?: txn.consumerNumber
+    ).filter { it.isNotBlank() }.joinToString(" • ")
+
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -388,14 +486,28 @@ fun TransactionRowCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = txn.txnType.replace('_', ' ').uppercase(),
+                    text = (txn.serviceCode ?: txn.txnType).replace('_', ' ').uppercase(),
                     style = MaterialTheme.typography.titleMedium
                 )
+                if (subLabel.isNotBlank()) {
+                    Text(
+                        text = subLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 Text(
                     text = txn.referenceId,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (txn.commissionPaise > 0) {
+                    Text(
+                        text = "Commission: +₹${formatPaise(txn.commissionPaise)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AbspaySuccess
+                    )
+                }
                 if (!txn.failureReason.isNullOrBlank()) {
                     Text(
                         text = txn.failureReason,
@@ -405,7 +517,7 @@ fun TransactionRowCard(
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
-                val rupees = String.format(Locale.US, "%.2f", txn.amountPaise / 100.0)
+                val rupees = formatPaise(txn.amountPaise)
                 Text(
                     text = "₹$rupees",
                     style = MaterialTheme.typography.titleMedium,

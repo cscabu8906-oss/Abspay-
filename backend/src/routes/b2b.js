@@ -3,11 +3,12 @@ const express = require('express');
 const argon2 = require('argon2');
 const { pool } = require('../db/pool');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const { encryptSecret, validateSafeWebhookUrl, normalizeAndValidateIpList } = require('../services/security');
 
 const router = express.Router();
 
 router.use(requireAuth);
-router.use(requireRole('company_admin', 'distributor', 'retailer', 'super_admin'));
+router.use(requireRole('company', 'company_admin', 'distributor', 'retailer', 'super_admin'));
 
 router.get('/overview', async (req, res) => {
   const [companies, clients, settlements, txns, retailers, retailerProfile, commissionRates] = await Promise.all([
@@ -42,8 +43,9 @@ router.get('/overview', async (req, res) => {
     ),
     pool.query(
       `SELECT id, rule_name, service_type, operator_code, commission_mode, rate_value, surcharge_value
-       FROM commissions WHERE target_role = 'retailer' AND is_active = TRUE
-       ORDER BY service_type, operator_code`
+       FROM commissions WHERE target_role = $1 AND is_active = TRUE
+       ORDER BY service_type, operator_code`,
+      [req.user.role === 'company_admin' ? 'company' : req.user.role]
     )
   ]);
 
@@ -60,7 +62,59 @@ router.get('/overview', async (req, res) => {
   });
 });
 
-router.post('/api-clients', async (req, res) => {
+// Dedicated User API Dashboard (B2B Companies & Super Admin)
+router.get('/api-dashboard', requireRole('company', 'company_admin', 'super_admin'), async (req, res) => {
+  try {
+    const uid = req.user.id;
+    const [companiesRes, clientsRes, usageRes, apiTxnsRes] = await Promise.all([
+      pool.query(`SELECT id, company_name, gstin, approval_status, created_at FROM companies WHERE owner_user_id = $1`, [uid]),
+      pool.query(
+        `SELECT ac.id, ac.company_id, ac.client_name, ac.client_id, ac.ip_whitelist, ac.permissions, ac.rate_limit_per_min,
+                ac.sandbox_enabled, ac.live_enabled, ac.webhook_url, ac.pricing_plan, ac.status, ac.created_at, ac.updated_at,
+                c.company_name, c.approval_status AS company_approval_status
+         FROM api_clients ac
+         JOIN companies c ON c.id = ac.company_id
+         WHERE c.owner_user_id = $1
+         ORDER BY ac.created_at DESC`,
+        [uid]
+      ),
+      pool.query(
+        `SELECT
+           COUNT(*) FILTER (WHERE al.created_at >= CURRENT_DATE)::int AS daily_requests,
+           COUNT(*) FILTER (WHERE al.created_at >= CURRENT_DATE AND al.status_code BETWEEN 200 AND 299)::int AS daily_success,
+           COUNT(*) FILTER (WHERE al.created_at >= CURRENT_DATE AND al.status_code >= 400)::int AS daily_failed,
+           COUNT(*)::int AS total_requests,
+           COALESCE(AVG(al.latency_ms), 0)::int AS avg_latency_ms
+         FROM api_logs al
+         JOIN api_clients ac ON ac.id = al.api_client_id
+         JOIN companies c ON c.id = ac.company_id
+         WHERE c.owner_user_id = $1`,
+        [uid]
+      ),
+      pool.query(
+        `SELECT t.id, t.reference_id, t.txn_type, t.service_code, t.amount_paise, t.commission_paise, t.status, t.operator_ref, t.created_at,
+                ac.client_name, ac.client_id
+         FROM transactions t
+         JOIN api_clients ac ON ac.id = t.api_client_id
+         JOIN companies c ON c.id = ac.company_id
+         WHERE c.owner_user_id = $1
+         ORDER BY t.created_at DESC LIMIT 50`,
+        [uid]
+      )
+    ]);
+
+    res.json({
+      companies: companiesRes.rows,
+      apiClients: clientsRes.rows,
+      usage: usageRes.rows[0],
+      apiTransactions: apiTxnsRes.rows
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/api-clients', requireRole('company', 'company_admin', 'super_admin'), async (req, res) => {
   try {
     const { companyId, clientName, ipWhitelist = [], webhookUrl = '' } = req.body || {};
     if (!companyId || !clientName) {
@@ -70,25 +124,63 @@ router.post('/api-clients', async (req, res) => {
     if (comp.rows.length === 0) {
       return res.status(404).json({ error: 'Company not found for your account.' });
     }
+    if (comp.rows[0].approval_status !== 'approved') {
+      return res.status(403).json({ error: 'Your Company profile must be approved by Master Admin before creating API credentials.' });
+    }
+
+    const safeIps = normalizeAndValidateIpList(ipWhitelist);
+    const safeWebhook = validateSafeWebhookUrl(webhookUrl);
 
     const clientId = `abs_live_${crypto.randomBytes(10).toString('hex')}`;
     const rawSecret = `abs_sec_${crypto.randomBytes(24).toString('hex')}`;
     const hmacSecret = crypto.randomBytes(32).toString('hex');
     const secretHash = await argon2.hash(rawSecret, { type: argon2.argon2id });
+    const storedHmac = encryptSecret(hmacSecret);
 
     const inserted = await pool.query(
       `INSERT INTO api_clients (company_id, client_name, client_id, api_secret_hash, hmac_secret_encrypted, ip_whitelist, webhook_url, status)
        VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending')
        RETURNING id, client_name, client_id, ip_whitelist, webhook_url, sandbox_enabled, live_enabled, status, created_at`,
-      [companyId, clientName, clientId, secretHash, hmacSecret, ipWhitelist, webhookUrl || null]
+      [companyId, String(clientName).trim(), clientId, secretHash, storedHmac, safeIps, safeWebhook || null]
     );
 
     res.status(201).json({
       success: true,
       apiClient: inserted.rows[0],
-      // Shown ONCE at creation time
+      // Shown ONCE at creation time; never retrievable again
       credentials: {
         clientId,
+        apiSecret: rawSecret,
+        hmacSigningSecret: hmacSecret
+      }
+    });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+router.post('/api-clients/:id/rotate-secret', requireRole('company', 'company_admin', 'super_admin'), async (req, res) => {
+  try {
+    const rawSecret = `abs_sec_${crypto.randomBytes(24).toString('hex')}`;
+    const hmacSecret = crypto.randomBytes(32).toString('hex');
+    const secretHash = await argon2.hash(rawSecret, { type: argon2.argon2id });
+    const storedHmac = encryptSecret(hmacSecret);
+
+    const upd = await pool.query(
+      `UPDATE api_clients ac
+       SET api_secret_hash = $1, hmac_secret_encrypted = $2, updated_at = NOW()
+       FROM companies c
+       WHERE ac.id = $3 AND ac.company_id = c.id AND c.owner_user_id = $4
+       RETURNING ac.id, ac.client_id`,
+      [secretHash, storedHmac, req.params.id, req.user.id]
+    );
+    if (upd.rows.length === 0) {
+      return res.status(404).json({ error: 'API client not found for your account.' });
+    }
+    res.json({
+      success: true,
+      credentials: {
+        clientId: upd.rows[0].client_id,
         apiSecret: rawSecret,
         hmacSigningSecret: hmacSecret
       }
@@ -98,22 +190,29 @@ router.post('/api-clients', async (req, res) => {
   }
 });
 
-router.patch('/api-clients/:id', async (req, res) => {
-  const { ipWhitelist, webhookUrl } = req.body || {};
-  const updated = await pool.query(
-    `UPDATE api_clients ac
-     SET ip_whitelist = COALESCE($1, ac.ip_whitelist),
-         webhook_url = COALESCE($2, ac.webhook_url),
-         updated_at = NOW()
-     FROM companies c
-     WHERE ac.id = $3 AND ac.company_id = c.id AND c.owner_user_id = $4
-     RETURNING ac.id, ac.client_id, ac.ip_whitelist, ac.webhook_url, ac.status`,
-    [ipWhitelist || null, webhookUrl || null, req.params.id, req.user.id]
-  );
-  if (updated.rows.length === 0) {
-    return res.status(404).json({ error: 'API client not found' });
+router.patch('/api-clients/:id', requireRole('company', 'company_admin', 'super_admin'), async (req, res) => {
+  try {
+    const { ipWhitelist, webhookUrl } = req.body || {};
+    const safeIps = ipWhitelist !== undefined ? normalizeAndValidateIpList(ipWhitelist) : null;
+    const safeWebhook = webhookUrl !== undefined ? validateSafeWebhookUrl(webhookUrl) : null;
+
+    const updated = await pool.query(
+      `UPDATE api_clients ac
+       SET ip_whitelist = COALESCE($1, ac.ip_whitelist),
+           webhook_url = CASE WHEN $2::text IS NOT NULL THEN NULLIF($2, '') ELSE ac.webhook_url END,
+           updated_at = NOW()
+       FROM companies c
+       WHERE ac.id = $3 AND ac.company_id = c.id AND c.owner_user_id = $4
+       RETURNING ac.id, ac.client_id, ac.ip_whitelist, ac.webhook_url, ac.status`,
+      [safeIps, safeWebhook, req.params.id, req.user.id]
+    );
+    if (updated.rows.length === 0) {
+      return res.status(404).json({ error: 'API client not found' });
+    }
+    res.json({ success: true, apiClient: updated.rows[0] });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message });
   }
-  res.json({ success: true, apiClient: updated.rows[0] });
 });
 
 router.post('/settlements', async (req, res) => {
@@ -130,7 +229,7 @@ router.post('/settlements', async (req, res) => {
   const ins = await pool.query(
     `INSERT INTO settlements (user_id, bank_account_masked, ifsc_code, settlement_mode, amount_paise, tds_paise, net_settled_paise, status)
      VALUES ($1, $2, $3, $4, $5, $6, $7, 'requested') RETURNING *`,
-    [req.user.id, bankAccountMasked, ifscCode.toUpperCase(), settlementMode, amountPaise, tdsPaise, netSettledPaise]
+    [req.user.id, bankAccountMasked, String(ifscCode).toUpperCase(), settlementMode, amountPaise, tdsPaise, netSettledPaise]
   );
   res.status(201).json({ success: true, settlement: ins.rows[0] });
 });

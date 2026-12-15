@@ -13,6 +13,22 @@ import java.io.FileOutputStream
 
 object ReceiptPdfGenerator {
 
+    fun shareDownloadedFile(context: Context, fileName: String, mimeType: String, bytes: ByteArray) {
+        val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val dir = File(context.cacheDir, "receipts").apply { mkdirs() }
+        val file = File(dir, safeName)
+        FileOutputStream(file).use { out -> out.write(bytes) }
+
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, safeName)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, "Save or Share $safeName"))
+    }
+
     fun sharePdfReceipt(context: Context, receipt: ReceiptDataDto) {
         val dir = File(context.cacheDir, "receipts").apply { mkdirs() }
         val file = File(dir, "ABSPAY_Receipt_${receipt.referenceId}.pdf")

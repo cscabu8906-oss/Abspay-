@@ -74,7 +74,10 @@ app.use('/api/master/v1', masterApiRoutes);
 // Serve centralized Website, B2B/Distributor/Retailer Portals, Admin Panel, and API Developer Portal
 const webDir = path.join(__dirname, '../../web');
 app.use(express.static(webDir));
-app.get(['/', '/portal', '/admin', '/admin/*', '/docs', '/b2b', '/services', '/wallet', '/about'], (_req, res) => {
+app.get([
+  '/', '/portal', '/dashboard', '/admin', '/admin/*', '/docs', '/b2b', '/api-dashboard',
+  '/services', '/wallet', '/reports', '/commissions', '/about', '/forgot-password'
+], (_req, res) => {
   res.sendFile(path.join(webDir, 'index.html'));
 });
 

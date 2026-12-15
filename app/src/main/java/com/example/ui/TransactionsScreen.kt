@@ -6,7 +6,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,14 +23,19 @@ import com.example.R
 @Composable
 fun TransactionsScreen(
     uiState: AbspayUiState,
-    onLoadTransactions: (String?) -> Unit,
+    onLoadTransactions: (serviceCategory: String?, status: String?, transactionId: String?, mobileNumber: String?, operator: String?, preset: String?) -> Unit,
+    onExportTransactions: (android.content.Context, format: String, serviceCategory: String?, status: String?, transactionId: String?, mobileNumber: String?, preset: String?) -> Unit,
     onDownloadReceipt: (android.content.Context, String) -> Unit
 ) {
     val context = LocalContext.current
-    var selectedType by remember { mutableStateOf<String?>(null) }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var selectedStatus by remember { mutableStateOf<String?>(null) }
+    var selectedPreset by remember { mutableStateOf<String?>(null) }
+    var searchTxnId by remember { mutableStateOf("") }
+    var searchMobile by remember { mutableStateOf("") }
 
-    LaunchedEffect(selectedType) {
-        onLoadTransactions(selectedType)
+    LaunchedEffect(selectedCategory, selectedStatus, selectedPreset) {
+        onLoadTransactions(selectedCategory, selectedStatus, searchTxnId, searchMobile, null, selectedPreset)
     }
 
     Column(
@@ -42,11 +50,11 @@ fun TransactionsScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = stringResource(id = R.string.recent_transactions),
+                text = "Recharge & Bill Reports",
                 style = MaterialTheme.typography.headlineMedium
             )
             IconButton(
-                onClick = { onLoadTransactions(selectedType) },
+                onClick = { onLoadTransactions(selectedCategory, selectedStatus, searchTxnId, searchMobile, null, selectedPreset) },
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("refresh_txns_button")
@@ -55,27 +63,89 @@ fun TransactionsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
+        // Service Category Tabs
         @OptIn(ExperimentalLayoutApi::class)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(
                 null to "All",
                 "mobile_recharge" to "Mobile",
                 "dth_recharge" to "DTH",
-                "bill_payment" to "Bills",
-                "wallet_topup" to "Top-up"
+                "electricity" to "Electricity",
+                "gas" to "Gas",
+                "water" to "Water",
+                "other_bills" to "Other Bills"
             ).forEach { (code, label) ->
                 FilterChip(
-                    selected = selectedType == code,
-                    onClick = { selectedType = code },
+                    selected = selectedCategory == code,
+                    onClick = { selectedCategory = code },
                     label = { Text(label) },
                     modifier = Modifier.testTag("txn_filter_${code ?: "all"}")
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        // Date Preset & Status Chips
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(null to "Any Date", "today" to "Today", "yesterday" to "Yesterday", "7d" to "7d", "30d" to "30d").forEach { (p, label) ->
+                FilterChip(selected = selectedPreset == p, onClick = { selectedPreset = p }, label = { Text(label) })
+            }
+            listOf(null to "All Status", "success" to "Success", "pending" to "Pending", "failed" to "Failed").forEach { (st, label) ->
+                FilterChip(selected = selectedStatus == st, onClick = { selectedStatus = st }, label = { Text(label) })
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = searchTxnId,
+                onValueChange = { searchTxnId = it },
+                label = { Text("Txn Ref ID") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+                value = searchMobile,
+                onValueChange = { searchMobile = it },
+                label = { Text("Mobile / Consumer") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = { onLoadTransactions(selectedCategory, selectedStatus, searchTxnId, searchMobile, null, selectedPreset) },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("search_txns_button")
+            ) {
+                Icon(Icons.Default.Search, contentDescription = "Filter Transactions")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = { onExportTransactions(context, "csv", selectedCategory, selectedStatus, searchTxnId, searchMobile, selectedPreset) },
+                enabled = !uiState.isBusy,
+                modifier = Modifier.weight(1f).testTag("txns_export_csv_button")
+            ) {
+                Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("CSV Report")
+            }
+            Button(
+                onClick = { onExportTransactions(context, "pdf", selectedCategory, selectedStatus, searchTxnId, searchMobile, selectedPreset) },
+                enabled = !uiState.isBusy,
+                modifier = Modifier.weight(1f).testTag("txns_export_pdf_button")
+            ) {
+                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("PDF Report")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         if (uiState.allTransactions.isEmpty()) {
             Card(

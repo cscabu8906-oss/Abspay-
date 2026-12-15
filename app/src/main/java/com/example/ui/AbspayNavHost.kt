@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -56,20 +57,36 @@ fun AbspayMainShell(
         }
     }
 
-    val navItems = listOf(
-        Triple(AbspayRoutes.HOME, R.string.nav_home, Icons.Default.Home),
-        Triple("recharge/mobile", R.string.nav_recharge, Icons.Default.Bolt),
-        Triple(AbspayRoutes.RETAILER, R.string.nav_retailer, Icons.Default.Storefront),
-        Triple(AbspayRoutes.WALLET, R.string.nav_wallet, Icons.Default.AccountBalanceWallet),
-        Triple(AbspayRoutes.ACCOUNT, R.string.nav_account, Icons.Default.ManageAccounts)
-    )
+    if (uiState.sessionState == AuthSessionState.Loading) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    val isAuthenticated = uiState.sessionState == AuthSessionState.Authenticated
+
+    val navItems = if (isAuthenticated) {
+        listOf(
+            Triple(AbspayRoutes.HOME, R.string.nav_home, Icons.Default.Home),
+            Triple("recharge/default", R.string.nav_recharge, Icons.Default.Bolt),
+            Triple(AbspayRoutes.RETAILER, R.string.nav_retailer, Icons.Default.Storefront),
+            Triple(AbspayRoutes.WALLET, R.string.nav_wallet, Icons.Default.AccountBalanceWallet),
+            Triple(AbspayRoutes.ACCOUNT, R.string.nav_account, Icons.Default.ManageAccounts)
+        )
+    } else {
+        listOf(
+            Triple(AbspayRoutes.HOME, R.string.nav_home, Icons.Default.Home),
+            Triple(AbspayRoutes.LOGIN, R.string.auth_tab_signin, Icons.Default.LockOpen)
+        )
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 700.dp
 
         if (useRail) {
             Row(modifier = Modifier.fillMaxSize()) {
-                if (currentRoute != AbspayRoutes.LOGIN) {
+                if (currentRoute != AbspayRoutes.LOGIN || !isAuthenticated) {
                     NavigationRail(modifier = Modifier.statusBarsPadding()) {
                         navItems.forEach { (route, labelRes, icon) ->
                             val selected = currentRoute.startsWith(route.substringBefore('/'))
@@ -94,7 +111,7 @@ fun AbspayMainShell(
             Scaffold(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 bottomBar = {
-                    if (currentRoute != AbspayRoutes.LOGIN) {
+                    if (currentRoute != AbspayRoutes.LOGIN || !isAuthenticated) {
                         NavigationBar {
                             navItems.forEach { (route, labelRes, icon) ->
                                 val selected = currentRoute.startsWith(route.substringBefore('/'))
@@ -127,17 +144,43 @@ private fun AbspayNavGraph(
     uiState: AbspayUiState,
     viewModel: AbspayViewModel
 ) {
+    val isAuthenticated = uiState.sessionState == AuthSessionState.Authenticated
+
+    @Composable
+    fun PrivateLoginGate() {
+        LoginScreen(
+            uiState = uiState,
+            onLanguageSelected = viewModel::setLanguage,
+            onPasswordLogin = viewModel::loginWithPassword,
+            onRegisterUser = viewModel::registerUser,
+            onSendOtp = viewModel::sendOtp,
+            onVerifyOtp = viewModel::verifyOtp,
+            onSendResetOtp = viewModel::sendPasswordResetOtp,
+            onResetPassword = viewModel::resetPasswordWithOtp,
+            onUpdateServerUrl = viewModel::updateServerBaseUrl,
+            onRefreshHealth = viewModel::checkServerHealth
+        )
+    }
+
     NavHost(navController = navController, startDestination = AbspayRoutes.HOME) {
         composable(AbspayRoutes.HOME) {
             HomeScreen(
                 uiState = uiState,
                 onServiceSelected = { svc ->
                     viewModel.clearMessages()
-                    navController.navigate("recharge/$svc")
+                    if (isAuthenticated) {
+                        navController.navigate("recharge/$svc")
+                    } else {
+                        navController.navigate(AbspayRoutes.LOGIN)
+                    }
                 },
                 onAddMoneyClick = {
                     viewModel.clearMessages()
-                    navController.navigate(AbspayRoutes.WALLET)
+                    if (isAuthenticated) {
+                        navController.navigate(AbspayRoutes.WALLET)
+                    } else {
+                        navController.navigate(AbspayRoutes.LOGIN)
+                    }
                 },
                 onLoginClick = {
                     viewModel.clearMessages()
@@ -145,37 +188,54 @@ private fun AbspayNavGraph(
                 },
                 onNotificationsClick = {
                     viewModel.clearMessages()
-                    navController.navigate(AbspayRoutes.ACCOUNT)
+                    if (isAuthenticated) {
+                        navController.navigate(AbspayRoutes.ACCOUNT)
+                    } else {
+                        navController.navigate(AbspayRoutes.LOGIN)
+                    }
                 },
                 onRefresh = {
                     viewModel.loadWebsiteBootstrap()
-                    if (uiState.sessionState == AuthSessionState.Authenticated) {
+                    if (isAuthenticated) {
                         viewModel.refreshDashboard()
                     }
                 }
             )
         }
         composable(AbspayRoutes.RECHARGE) { entry ->
-            val svc = entry.arguments?.getString("service") ?: "mobile"
-            RechargeScreen(
-                uiState = uiState,
-                initialServiceCode = svc,
-                onSubmitRecharge = viewModel::submitMobileOrDthRecharge,
-                onFetchBill = viewModel::fetchBbpsBill,
-                onPayBill = viewModel::payBbpsBill
-            )
+            if (!isAuthenticated) {
+                PrivateLoginGate()
+            } else {
+                val svc = entry.arguments?.getString("service") ?: "default"
+                RechargeScreen(
+                    uiState = uiState,
+                    initialServiceCode = if (svc == "default") "" else svc,
+                    onSubmitRecharge = viewModel::submitMobileOrDthRecharge,
+                    onFetchBill = viewModel::fetchBbpsBill,
+                    onPayBill = viewModel::payBbpsBill
+                )
+            }
         }
         composable(AbspayRoutes.RETAILER) {
-            RetailerHubScreen(
-                uiState = uiState,
-                onLoadRetailer = viewModel::loadRetailerOverview,
-                onUpdateShopDetails = viewModel::updateRetailerShopDetails,
-                onRequestSettlement = viewModel::requestSettlement,
-                onOpenLogin = { navController.navigate(AbspayRoutes.LOGIN) }
-            )
+            if (!isAuthenticated) {
+                PrivateLoginGate()
+            } else {
+                RetailerHubScreen(
+                    uiState = uiState,
+                    onLoadRetailer = {
+                        viewModel.loadRetailerOverview()
+                        viewModel.loadCommissionSummary()
+                    },
+                    onUpdateShopDetails = viewModel::updateRetailerShopDetails,
+                    onRequestSettlement = viewModel::requestSettlement,
+                    onOpenLogin = { navController.navigate(AbspayRoutes.LOGIN) }
+                )
+            }
         }
         composable(AbspayRoutes.WALLET) {
-            if (uiState.sessionState == AuthSessionState.Authenticated) {
+            if (!isAuthenticated) {
+                PrivateLoginGate()
+            } else {
                 Column(modifier = Modifier.fillMaxSize()) {
                     var showHistory by remember { mutableStateOf(false) }
                     Row(
@@ -183,70 +243,52 @@ private fun AbspayNavGraph(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilterChip(selected = !showHistory, onClick = { showHistory = false }, label = { Text("Wallet & Ledger") })
-                        FilterChip(selected = showHistory, onClick = { showHistory = true }, label = { Text("Receipts & History") })
+                        FilterChip(selected = showHistory, onClick = { showHistory = true }, label = { Text("Reports & Receipts") })
                     }
                     if (!showHistory) {
                         WalletScreen(
                             uiState = uiState,
                             onRefreshWallet = viewModel::loadWallet,
+                            onExportWallet = viewModel::exportWalletReport,
                             onInitiateTopup = viewModel::initiateWalletTopup
                         )
                     } else {
                         TransactionsScreen(
                             uiState = uiState,
                             onLoadTransactions = viewModel::loadTransactions,
+                            onExportTransactions = viewModel::exportTransactionReport,
                             onDownloadReceipt = viewModel::downloadAndShareReceipt
                         )
                     }
                 }
-            } else {
-                LoginScreen(
-                    uiState = uiState,
-                    onLanguageSelected = viewModel::setLanguage,
-                    onPasswordLogin = viewModel::loginWithPassword,
-                    onRegisterUser = viewModel::registerUser,
-                    onSendOtp = viewModel::sendOtp,
-                    onVerifyOtp = viewModel::verifyOtp,
-                    onUpdateServerUrl = viewModel::updateServerBaseUrl,
-                    onRefreshHealth = viewModel::checkServerHealth
-                )
             }
         }
         composable(AbspayRoutes.ACCOUNT) {
-            SettingsScreen(
-                uiState = uiState,
-                onLanguageSelected = viewModel::setLanguage,
-                onLoadDevices = viewModel::loadDevices,
-                onRevokeDevice = viewModel::revokeDevice,
-                onLoadNotifications = viewModel::loadNotifications,
-                onLoadTickets = viewModel::loadTickets,
-                onSubmitTicket = viewModel::submitSupportTicket,
-                onUpdateServerUrl = viewModel::updateServerBaseUrl,
-                onLogout = {
-                    if (uiState.sessionState == AuthSessionState.Authenticated) {
-                        viewModel.logout()
-                    } else {
-                        navController.navigate(AbspayRoutes.LOGIN)
-                    }
-                }
-            )
+            if (!isAuthenticated) {
+                PrivateLoginGate()
+            } else {
+                SettingsScreen(
+                    uiState = uiState,
+                    onLanguageSelected = viewModel::setLanguage,
+                    onLoadDevices = viewModel::loadDevices,
+                    onRevokeDevice = viewModel::revokeDevice,
+                    onLoadNotifications = viewModel::loadNotifications,
+                    onLoadTickets = viewModel::loadTickets,
+                    onSubmitTicket = viewModel::submitSupportTicket,
+                    onUpdateServerUrl = viewModel::updateServerBaseUrl,
+                    onLogout = viewModel::logout
+                )
+            }
         }
         composable(AbspayRoutes.LOGIN) {
             LaunchedEffect(uiState.sessionState) {
                 if (uiState.sessionState == AuthSessionState.Authenticated) {
-                    navController.popBackStack()
+                    navController.navigate(AbspayRoutes.HOME) {
+                        popUpTo(AbspayRoutes.HOME) { inclusive = true }
+                    }
                 }
             }
-            LoginScreen(
-                uiState = uiState,
-                onLanguageSelected = viewModel::setLanguage,
-                onPasswordLogin = viewModel::loginWithPassword,
-                onRegisterUser = viewModel::registerUser,
-                onSendOtp = viewModel::sendOtp,
-                onVerifyOtp = viewModel::verifyOtp,
-                onUpdateServerUrl = viewModel::updateServerBaseUrl,
-                onRefreshHealth = viewModel::checkServerHealth
-            )
+            PrivateLoginGate()
         }
     }
 }
