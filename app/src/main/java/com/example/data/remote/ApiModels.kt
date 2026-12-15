@@ -296,3 +296,158 @@ data class SupportCreateResponse(
 data class GenericSuccessResponse(
     val success: Boolean = false
 )
+
+@JsonClass(generateAdapter = true)
+data class ServiceCatalogItemDto(
+    val code: String = "",
+    val name: String = "",
+    val subtitle: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class WebsiteBootstrapResponse(
+    val brand: String = "ABSPAY",
+    val tagline: String = "",
+    val offers: List<OfferDto> = emptyList(),
+    val services: List<ServiceCatalogItemDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class OffersResponse(
+    val offers: List<OfferDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class B2bRegisterRequest(
+    val accountType: String,
+    val companyName: String = "",
+    val shopName: String = "",
+    val gstin: String = "",
+    val territory: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class CompanyDto(
+    val id: String,
+    @Json(name = "company_name") val companyName: String = "",
+    val gstin: String? = null,
+    @Json(name = "approval_status") val approvalStatus: String = "pending"
+)
+
+@JsonClass(generateAdapter = true)
+data class ApiClientDto(
+    val id: String,
+    @Json(name = "client_name") val clientName: String = "",
+    @Json(name = "client_id") val clientId: String = "",
+    @Json(name = "sandbox_enabled") val sandboxEnabled: Boolean = true,
+    @Json(name = "live_enabled") val liveEnabled: Boolean = false,
+    val status: String = "pending",
+    @Json(name = "company_name") val companyName: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class SettlementDto(
+    val id: String,
+    @Json(name = "bank_account_masked") val bankAccountMasked: String = "",
+    @Json(name = "ifsc_code") val ifscCode: String = "",
+    @Json(name = "amount_paise") val amountPaise: Long = 0L,
+    val status: String = "requested"
+)
+
+@JsonClass(generateAdapter = true)
+data class B2bStatsDto(
+    @Json(name = "total_count") val totalCount: Int = 0,
+    @Json(name = "total_volume_paise") val totalVolumePaise: Long = 0L,
+    @Json(name = "total_commission_paise") val totalCommissionPaise: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class B2bOverviewResponse(
+    val role: String = "",
+    val walletBalancePaise: Long = 0L,
+    val companies: List<CompanyDto> = emptyList(),
+    val apiClients: List<ApiClientDto> = emptyList(),
+    val settlements: List<SettlementDto> = emptyList(),
+    val stats: B2bStatsDto = B2bStatsDto()
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateApiClientRequest(
+    val companyId: String,
+    val clientName: String
+)
+
+@JsonClass(generateAdapter = true)
+data class ApiClientCredentialsDto(
+    val clientId: String = "",
+    val apiSecret: String = "",
+    val hmacSigningSecret: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateApiClientResponse(
+    val success: Boolean = false,
+    val credentials: ApiClientCredentialsDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class SettlementRequest(
+    val amountRupees: Double,
+    val bankAccountMasked: String,
+    val ifscCode: String,
+    val settlementMode: String = "IMPS"
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminLoginRequest(
+    val email: String,
+    val password: String,
+    val totpCode: String
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminMetricsDto(
+    val totalCustomers: Int = 0,
+    val totalWalletFloatPaise: Long = 0L,
+    val totalCompanies: Int = 0,
+    val pendingCompanies: Int = 0,
+    val totalTransactions: Int = 0,
+    val successfulVolumePaise: Long = 0L,
+    val apiCalls24h: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminOverviewResponse(
+    val metrics: AdminMetricsDto = AdminMetricsDto()
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminCompaniesResponse(
+    val companies: List<CompanyDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ApproveCompanyRequest(
+    val approvalStatus: String = "approved"
+)
+
+@JsonClass(generateAdapter = true)
+data class ProviderSettingDto(
+    @Json(name = "provider_code") val providerCode: String = "",
+    @Json(name = "provider_name") val providerName: String = "",
+    val category: String = "",
+    @Json(name = "is_sandbox") val isSandbox: Boolean = true,
+    @Json(name = "is_active") val isActive: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class AdminProvidersResponse(
+    val providers: List<ProviderSettingDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class FcmBroadcastRequest(
+    val title: String,
+    val body: String
+)
+

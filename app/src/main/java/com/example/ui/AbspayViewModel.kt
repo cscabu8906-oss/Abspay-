@@ -46,8 +46,22 @@ data class AbspayUiState(
     val devices: List<DeviceDto> = emptyList(),
     val tickets: List<SupportTicketDto> = emptyList(),
     val fetchedBillInfo: String? = null,
-    val pendingGatewayOrder: PaymentOrderDto? = null
-)
+    val pendingGatewayOrder: PaymentOrderDto? = null,
+    // Shared Website Bootstrap + B2B + Admin Portal state
+    val websiteServices: List<ServiceCatalogItemDto> = emptyList(),
+    val websiteOffers: List<OfferDto> = emptyList(),
+    val b2bOverview: B2bOverviewResponse? = null,
+    val createdApiCredentials: ApiClientCredentialsDto? = null,
+    val adminMetrics: AdminMetricsDto? = null,
+    val adminCompanies: List<CompanyDto> = emptyList(),
+    val adminProviders: List<ProviderSettingDto> = emptyList()
+) {
+    val websiteRootUrl: String
+        get() = apiBaseUrl
+            .removeSuffix("/")
+            .removeSuffix("/api/v1")
+            .ifBlank { "https://abspay.in" }
+}
 
 class AbspayViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -84,6 +98,22 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         checkServerHealth()
+        loadWebsiteBootstrap()
+    }
+
+    fun loadWebsiteBootstrap() {
+        viewModelScope.launch {
+            runCatching { network.api().getWebsiteBootstrap() }
+                .onSuccess { boot ->
+                    _uiState.update {
+                        it.copy(
+                            websiteServices = boot.services,
+                            websiteOffers = boot.offers,
+                            offers = if (it.offers.isEmpty()) boot.offers else it.offers
+                        )
+                    }
+                }
+        }
     }
 
     fun clearMessages() {
@@ -526,6 +556,149 @@ class AbspayViewModel(application: Application) : AndroidViewModel(application) 
                     vpsStatusText = it.vpsStatusText
                 )
             }
+        }
+    }
+
+    fun registerB2b(accountType: String, businessName: String, extra: String) {
+        if (businessName.isBlank()) {
+            _uiState.update { it.copy(bannerError = "Enter company or shop name") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, bannerError = null, bannerSuccess = null) }
+            val baseUrl = prefs.getApiBaseUrl()
+            runCatching {
+                network.api().registerB2b(
+                    B2bRegisterRequest(
+                        accountType = accountType,
+                        companyName = businessName.trim(),
+                        shopName = businessName.trim(),
+                        gstin = extra.trim(),
+                        territory = extra.trim()
+                    )
+                )
+            }.onSuccess {
+                _uiState.update { it.copy(isBusy = false, bannerSuccess = "B2B application submitted to Master Admin") }
+                refreshDashboard()
+                loadB2bOverview()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
+            }
+        }
+    }
+
+    fun loadB2bOverview() {
+        viewModelScope.launch {
+            runCatching { network.api().getB2bOverview() }
+                .onSuccess { data -> _uiState.update { it.copy(b2bOverview = data) } }
+        }
+    }
+
+    fun createApiClient(companyId: String, clientName: String) {
+        if (clientName.isBlank()) {
+            _uiState.update { it.copy(bannerError = "Enter API client name") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, bannerError = null) }
+            val baseUrl = prefs.getApiBaseUrl()
+            runCatching {
+                network.api().createApiClient(CreateApiClientRequest(companyId, clientName.trim()))
+            }.onSuccess { res ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        createdApiCredentials = res.credentials,
+                        bannerSuccess = "API Client created! Save your secret credentials."
+                    )
+                }
+                loadB2bOverview()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
+            }
+        }
+    }
+
+    fun requestSettlement(amountStr: String, accountMasked: String, ifsc: String) {
+        val amount = amountStr.toDoubleOrNull()
+        if (amount == null || amount < 500.0 || accountMasked.isBlank() || ifsc.isBlank()) {
+            _uiState.update { it.copy(bannerError = "Minimum settlement ₹500 with valid account and IFSC") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, bannerError = null) }
+            val baseUrl = prefs.getApiBaseUrl()
+            runCatching {
+                network.api().requestSettlement(SettlementRequest(amount, accountMasked.trim(), ifsc.trim().uppercase()))
+            }.onSuccess {
+                _uiState.update { it.copy(isBusy = false, bannerSuccess = "Settlement request submitted") }
+                loadB2bOverview()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
+            }
+        }
+    }
+
+    fun adminLogin(email: String, password: String, totpCode: String) {
+        if (email.isBlank() || password.isBlank() || totpCode.length != 6) {
+            _uiState.update { it.copy(bannerError = "Email, password, and 6-digit 2FA TOTP code are required") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, bannerError = null) }
+            val baseUrl = prefs.getApiBaseUrl()
+            runCatching {
+                network.api().adminLogin(AdminLoginRequest(email.trim(), password, totpCode.trim()))
+            }.onSuccess { res ->
+                if (res.token.isNotBlank()) {
+                    prefs.saveJwtToken(res.token)
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            profile = res.user,
+                            sessionState = AuthSessionState.Authenticated,
+                            bannerSuccess = "Authenticated to Master Admin Control Center"
+                        )
+                    }
+                    loadAdminDashboard()
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, bannerError = err.toFriendlyMessage(baseUrl)) }
+            }
+        }
+    }
+
+    fun loadAdminDashboard() {
+        viewModelScope.launch {
+            runCatching { network.api().getAdminOverview() }
+                .onSuccess { ov -> _uiState.update { it.copy(adminMetrics = ov.metrics) } }
+            runCatching { network.api().getAdminCompanies() }
+                .onSuccess { c -> _uiState.update { it.copy(adminCompanies = c.companies) } }
+            runCatching { network.api().getAdminProviders() }
+                .onSuccess { p -> _uiState.update { it.copy(adminProviders = p.providers) } }
+        }
+    }
+
+    fun approveCompany(companyId: String) {
+        viewModelScope.launch {
+            runCatching { network.api().approveCompany(companyId, ApproveCompanyRequest("approved")) }
+                .onSuccess {
+                    _uiState.update { it.copy(bannerSuccess = "Company approved") }
+                    loadAdminDashboard()
+                }
+        }
+    }
+
+    fun broadcastFcm(title: String, body: String) {
+        if (title.isBlank() || body.isBlank()) {
+            _uiState.update { it.copy(bannerError = "Title and message are required for FCM broadcast") }
+            return
+        }
+        viewModelScope.launch {
+            val baseUrl = prefs.getApiBaseUrl()
+            runCatching { network.api().broadcastFcm(FcmBroadcastRequest(title.trim(), body.trim())) }
+                .onSuccess { _uiState.update { it.copy(bannerSuccess = "FCM broadcast dispatched via Hostinger VPS") } }
+                .onFailure { err -> _uiState.update { it.copy(bannerError = err.toFriendlyMessage(baseUrl)) } }
         }
     }
 }

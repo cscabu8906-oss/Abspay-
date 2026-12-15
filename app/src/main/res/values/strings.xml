@@ -3,6 +3,7 @@
     <string name="tagline">Smart Recharge. Secure Payments. Powerful APIs.</string>
     <string name="nav_home">Home</string>
     <string name="nav_recharge">Recharge</string>
+    <string name="nav_portals">Portals</string>
     <string name="nav_wallet">Wallet</string>
     <string name="nav_history">History</string>
     <string name="nav_account">Account</string>

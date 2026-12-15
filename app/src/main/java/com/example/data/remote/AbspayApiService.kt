@@ -91,4 +91,40 @@ interface AbspayApiService {
 
     @POST("support/tickets")
     suspend fun createSupportTicket(@Body body: SupportTicketRequest): SupportCreateResponse
+
+    @GET("website/bootstrap")
+    suspend fun getWebsiteBootstrap(): WebsiteBootstrapResponse
+
+    @GET("offers")
+    suspend fun getOffers(): OffersResponse
+
+    @POST("auth/b2b/register")
+    suspend fun registerB2b(@Body body: B2bRegisterRequest): GenericSuccessResponse
+
+    @GET("b2b/overview")
+    suspend fun getB2bOverview(): B2bOverviewResponse
+
+    @POST("b2b/api-clients")
+    suspend fun createApiClient(@Body body: CreateApiClientRequest): CreateApiClientResponse
+
+    @POST("b2b/settlements")
+    suspend fun requestSettlement(@Body body: SettlementRequest): GenericSuccessResponse
+
+    @POST("auth/admin/login")
+    suspend fun adminLogin(@Body body: AdminLoginRequest): VerifyOtpResponse
+
+    @GET("admin/overview")
+    suspend fun getAdminOverview(): AdminOverviewResponse
+
+    @GET("admin/companies")
+    suspend fun getAdminCompanies(): AdminCompaniesResponse
+
+    @PATCH("admin/companies/{id}")
+    suspend fun approveCompany(@Path("id") id: String, @Body body: ApproveCompanyRequest): GenericSuccessResponse
+
+    @GET("admin/providers")
+    suspend fun getAdminProviders(): AdminProvidersResponse
+
+    @POST("admin/notifications/broadcast")
+    suspend fun broadcastFcm(@Body body: FcmBroadcastRequest): GenericSuccessResponse
 }

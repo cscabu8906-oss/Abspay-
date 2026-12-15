@@ -42,9 +42,11 @@ fun HomeScreen(
     uiState: AbspayUiState,
     onServiceSelected: (String) -> Unit,
     onAddMoneyClick: () -> Unit,
+    onLoginClick: () -> Unit,
     onNotificationsClick: () -> Unit,
     onRefresh: () -> Unit
 ) {
+    val isSignedIn = uiState.sessionState == AuthSessionState.Authenticated
     val services = listOf(
         ServiceQuickItem("mobile", R.string.service_mobile, Icons.Default.Smartphone),
         ServiceQuickItem("dth", R.string.service_dth, Icons.Default.Tv),
@@ -71,13 +73,21 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Welcome, ${uiState.profile?.fullName?.ifBlank { "ABSPAY User" } ?: "ABSPAY User"}",
+                        text = if (isSignedIn) {
+                            "Welcome, ${uiState.profile?.fullName?.ifBlank { "ABSPAY User" } ?: "ABSPAY User"}"
+                        } else {
+                            "ABSPAY"
+                        },
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        text = "${uiState.profile?.role?.uppercase() ?: "CUSTOMER"} • Hostinger VPS Synced",
+                        text = if (isSignedIn) {
+                            "${uiState.profile?.role?.uppercase() ?: "CUSTOMER"} • Hostinger VPS Synced"
+                        } else {
+                            stringResource(id = R.string.tagline)
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -115,7 +125,7 @@ fun HomeScreen(
             }
         }
 
-        // Hero Wallet Card with generated artwork
+        // Hero Wallet / Website Banner Card
         item {
             Box(
                 modifier = Modifier
@@ -141,7 +151,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = stringResource(id = R.string.wallet_balance),
+                            text = if (isSignedIn) stringResource(id = R.string.wallet_balance) else "Hostinger VPS + PostgreSQL",
                             style = MaterialTheme.typography.bodyLarge,
                             color = Color(0xFFBAE6FD)
                         )
@@ -150,7 +160,7 @@ fun HomeScreen(
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
-                                text = "FCM PUSH LIVE",
+                                text = if (uiState.vpsReachable == true) "LIVE SYNC" else "FCM + VPS",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -163,26 +173,56 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        val rupees = String.format(Locale.US, "%.2f", uiState.walletBalancePaise / 100.0)
-                        Text(
-                            text = "₹$rupees",
-                            style = MaterialTheme.typography.displaySmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Button(
-                            onClick = onAddMoneyClick,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White,
-                                contentColor = MaterialTheme.colorScheme.secondary
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("home_add_money_button")
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(id = R.string.add_money))
+                        if (isSignedIn) {
+                            val rupees = String.format(Locale.US, "%.2f", uiState.walletBalancePaise / 100.0)
+                            Text(
+                                text = "₹$rupees",
+                                style = MaterialTheme.typography.displaySmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Button(
+                                onClick = onAddMoneyClick,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = MaterialTheme.colorScheme.secondary
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_add_money_button")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(id = R.string.add_money))
+                            }
+                        } else {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Unified Fintech",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Same data as ABSPAY Web",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color(0xFFBAE6FD)
+                                )
+                            }
+                            Button(
+                                onClick = onLoginClick,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = MaterialTheme.colorScheme.secondary
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_otp_login_button")
+                            ) {
+                                Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("OTP Login")
+                            }
                         }
                     }
                 }
@@ -239,6 +279,39 @@ fun HomeScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Website-Synced Offers & Cashback
+        if (uiState.offers.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Offers & Cashback",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    uiState.offers.take(4).forEach { offer ->
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(offer.title, style = MaterialTheme.typography.titleMedium)
+                                    Text(offer.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(8.dp)) {
+                                    Text(offer.code, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                                 }
                             }
                         }

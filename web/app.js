@@ -108,8 +108,33 @@ async function loadSession() {
   applyTranslations();
 }
 
-function renderHome() {
+let cachedBootstrap = null;
+
+async function ensureBootstrap() {
+  if (!cachedBootstrap) {
+    cachedBootstrap = await api('/api/v1/website/bootstrap').catch(() => null);
+  }
+  return cachedBootstrap;
+}
+
+async function renderHome() {
   const dict = I18N[state.lang] || I18N.en;
+  const boot = await ensureBootstrap();
+  const servicesList = boot?.services?.length ? boot.services : [
+    { code: 'mobile', name: 'Mobile Recharge', subtitle: 'Prepaid & Postpaid' },
+    { code: 'dth', name: 'DTH Recharge', subtitle: 'Tata Play, Airtel, Dish, Sun' },
+    { code: 'electricity', name: 'Electricity Bill', subtitle: 'State Boards via BBPS' },
+    { code: 'gas', name: 'Gas Bill', subtitle: 'Piped Gas & Cylinders' },
+    { code: 'water', name: 'Water Bill', subtitle: 'Municipal Water Boards' },
+    { code: 'broadband', name: 'Broadband', subtitle: 'Fiber & Landline' },
+    { code: 'fastag', name: 'FASTag Recharge', subtitle: 'NHAI Toll Wallets' },
+    { code: 'insurance', name: 'Insurance', subtitle: 'Life, Health & Motor' },
+    { code: 'loan', name: 'Loan EMI', subtitle: 'NBFC & Bank EMIs' }
+  ];
+  const offersHtml = (boot?.offers || []).length
+    ? boot.offers.map((o) => `<div class="card"><strong>${o.code}</strong><div>${o.title}</div><div class="stat-label">${o.description}</div></div>`).join('')
+    : '<p class="stat-label">No active promo codes configured by Admin yet.</p>';
+
   return `
     <section class="hero">
       <div class="container hero-grid">
@@ -152,23 +177,16 @@ function renderHome() {
       <div class="container">
         <h2>All Recharge & BBPS Utility Services</h2>
         <div class="grid-4" style="margin-top:16px;">
-          ${[
-            ['MOBILE', 'Mobile Recharge', 'Prepaid & Postpaid'],
-            ['DTH', 'DTH Recharge', 'Tata Play, Airtel, Dish, Sun'],
-            ['ELECTRICITY', 'Electricity Bill', 'State Boards via BBPS'],
-            ['GAS', 'Gas Bill', 'Piped Gas & Cylinders'],
-            ['WATER', 'Water Bill', 'Municipal Water Boards'],
-            ['BROADBAND', 'Broadband', 'Fiber & Landline'],
-            ['FASTAG', 'FASTag Recharge', 'NHAI Toll Wallets'],
-            ['INSURANCE / LOAN', 'Insurance & Loan EMI', 'Premiums & EMIs']
-          ].map(([code, title, sub]) => `
+          ${servicesList.map((s) => `
             <button class="service-tile" onclick="navigate('services')">
-              <div class="service-code">${code}</div>
-              <h3 style="margin:6px 0 4px;">${title}</h3>
-              <div class="stat-label">${sub}</div>
+              <div class="service-code">${s.code.toUpperCase()}</div>
+              <h3 style="margin:6px 0 4px;">${s.name}</h3>
+              <div class="stat-label">${s.subtitle}</div>
             </button>
           `).join('')}
         </div>
+        <h2 style="margin-top:32px;">Offers & Cashback</h2>
+        <div class="grid-3" style="margin-top:12px;">${offersHtml}</div>
       </div>
     </section>
   `;
@@ -511,14 +529,14 @@ async function render() {
     a.classList.toggle('active', a.getAttribute('data-nav') === state.route);
   });
   try {
-    if (state.route === 'home') root.innerHTML = renderHome();
+    if (state.route === 'home') root.innerHTML = await renderHome();
     else if (state.route === 'services') root.innerHTML = renderServices();
     else if (state.route === 'wallet') root.innerHTML = await renderWallet();
     else if (state.route === 'b2b') root.innerHTML = await renderB2B();
     else if (state.route === 'api-docs') root.innerHTML = renderApiDocs();
     else if (state.route === 'admin') root.innerHTML = await renderAdmin();
     else if (state.route === 'about') root.innerHTML = renderAbout();
-    else root.innerHTML = renderHome();
+    else root.innerHTML = await renderHome();
   } catch (err) {
     root.innerHTML = `<section class="section"><div class="container"><div class="card"><h3>Error</h3><p>${err.message}</p></div></div></section>`;
   }

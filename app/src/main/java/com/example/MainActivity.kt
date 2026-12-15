@@ -31,21 +31,10 @@ class MainActivity : ComponentActivity() {
                     if (showSplash) {
                         SplashScreen(onSplashComplete = { showSplash = false })
                     } else {
-                        when (uiState.sessionState) {
-                            AuthSessionState.Loading -> SplashScreen(onSplashComplete = {})
-                            AuthSessionState.Unauthenticated -> LoginScreen(
-                                uiState = uiState,
-                                onLanguageSelected = viewModel::setLanguage,
-                                onSendOtp = viewModel::sendOtp,
-                                onVerifyOtp = viewModel::verifyOtp,
-                                onUpdateServerUrl = viewModel::updateServerBaseUrl,
-                                onRefreshHealth = viewModel::checkServerHealth
-                            )
-                            AuthSessionState.Authenticated -> AbspayMainShell(
-                                uiState = uiState,
-                                viewModel = viewModel
-                            )
-                        }
+                        AbspayMainShell(
+                            uiState = uiState,
+                            viewModel = viewModel
+                        )
                     }
                 }
             }

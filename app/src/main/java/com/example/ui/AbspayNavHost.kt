@@ -25,9 +25,10 @@ import com.example.R
 object AbspayRoutes {
     const val HOME = "home"
     const val RECHARGE = "recharge/{service}"
+    const val PORTALS = "portals"
     const val WALLET = "wallet"
-    const val HISTORY = "history"
     const val ACCOUNT = "account"
+    const val LOGIN = "login"
 }
 
 @Composable
@@ -40,7 +41,6 @@ fun AbspayMainShell(
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: AbspayRoutes.HOME
 
-    // Request POST_NOTIFICATIONS runtime permission on Android 13+ for FCM push alerts
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { granted ->
@@ -59,8 +59,8 @@ fun AbspayMainShell(
     val navItems = listOf(
         Triple(AbspayRoutes.HOME, R.string.nav_home, Icons.Default.Home),
         Triple("recharge/mobile", R.string.nav_recharge, Icons.Default.Bolt),
+        Triple(AbspayRoutes.PORTALS, R.string.nav_portals, Icons.Default.Public),
         Triple(AbspayRoutes.WALLET, R.string.nav_wallet, Icons.Default.AccountBalanceWallet),
-        Triple(AbspayRoutes.HISTORY, R.string.nav_history, Icons.Default.ReceiptLong),
         Triple(AbspayRoutes.ACCOUNT, R.string.nav_account, Icons.Default.ManageAccounts)
     )
 
@@ -69,19 +69,21 @@ fun AbspayMainShell(
 
         if (useRail) {
             Row(modifier = Modifier.fillMaxSize()) {
-                NavigationRail(modifier = Modifier.statusBarsPadding()) {
-                    navItems.forEach { (route, labelRes, icon) ->
-                        val selected = currentRoute.startsWith(route.substringBefore('/'))
-                        NavigationRailItem(
-                            selected = selected,
-                            onClick = {
-                                viewModel.clearMessages()
-                                navController.navigate(route) { launchSingleTop = true }
-                            },
-                            icon = { Icon(icon, contentDescription = stringResource(id = labelRes)) },
-                            label = { Text(stringResource(id = labelRes)) },
-                            modifier = Modifier.testTag("rail_${route.substringBefore('/')}")
-                        )
+                if (currentRoute != AbspayRoutes.LOGIN) {
+                    NavigationRail(modifier = Modifier.statusBarsPadding()) {
+                        navItems.forEach { (route, labelRes, icon) ->
+                            val selected = currentRoute.startsWith(route.substringBefore('/'))
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = {
+                                    viewModel.clearMessages()
+                                    navController.navigate(route) { launchSingleTop = true }
+                                },
+                                icon = { Icon(icon, contentDescription = stringResource(id = labelRes)) },
+                                label = { Text(stringResource(id = labelRes)) },
+                                modifier = Modifier.testTag("rail_${route.substringBefore('/')}")
+                            )
+                        }
                     }
                 }
                 Box(modifier = Modifier.weight(1f).statusBarsPadding()) {
@@ -92,19 +94,21 @@ fun AbspayMainShell(
             Scaffold(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 bottomBar = {
-                    NavigationBar {
-                        navItems.forEach { (route, labelRes, icon) ->
-                            val selected = currentRoute.startsWith(route.substringBefore('/'))
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    viewModel.clearMessages()
-                                    navController.navigate(route) { launchSingleTop = true }
-                                },
-                                icon = { Icon(icon, contentDescription = stringResource(id = labelRes)) },
-                                label = { Text(stringResource(id = labelRes)) },
-                                modifier = Modifier.testTag("nav_${route.substringBefore('/')}")
-                            )
+                    if (currentRoute != AbspayRoutes.LOGIN) {
+                        NavigationBar {
+                            navItems.forEach { (route, labelRes, icon) ->
+                                val selected = currentRoute.startsWith(route.substringBefore('/'))
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = {
+                                        viewModel.clearMessages()
+                                        navController.navigate(route) { launchSingleTop = true }
+                                    },
+                                    icon = { Icon(icon, contentDescription = stringResource(id = labelRes)) },
+                                    label = { Text(stringResource(id = labelRes)) },
+                                    modifier = Modifier.testTag("nav_${route.substringBefore('/')}")
+                                )
+                            }
                         }
                     }
                 }
@@ -135,11 +139,20 @@ private fun AbspayNavGraph(
                     viewModel.clearMessages()
                     navController.navigate(AbspayRoutes.WALLET)
                 },
+                onLoginClick = {
+                    viewModel.clearMessages()
+                    navController.navigate(AbspayRoutes.LOGIN)
+                },
                 onNotificationsClick = {
                     viewModel.clearMessages()
                     navController.navigate(AbspayRoutes.ACCOUNT)
                 },
-                onRefresh = { viewModel.refreshDashboard() }
+                onRefresh = {
+                    viewModel.loadWebsiteBootstrap()
+                    if (uiState.sessionState == AuthSessionState.Authenticated) {
+                        viewModel.refreshDashboard()
+                    }
+                }
             )
         }
         composable(AbspayRoutes.RECHARGE) { entry ->
@@ -152,19 +165,55 @@ private fun AbspayNavGraph(
                 onPayBill = viewModel::payBbpsBill
             )
         }
-        composable(AbspayRoutes.WALLET) {
-            WalletScreen(
+        composable(AbspayRoutes.PORTALS) {
+            PortalsScreen(
                 uiState = uiState,
-                onRefreshWallet = viewModel::loadWallet,
-                onInitiateTopup = viewModel::initiateWalletTopup
+                onLoadB2b = viewModel::loadB2bOverview,
+                onRegisterB2b = viewModel::registerB2b,
+                onCreateApiClient = viewModel::createApiClient,
+                onRequestSettlement = viewModel::requestSettlement,
+                onAdminLogin = viewModel::adminLogin,
+                onLoadAdmin = viewModel::loadAdminDashboard,
+                onApproveCompany = viewModel::approveCompany,
+                onBroadcastFcm = viewModel::broadcastFcm,
+                onOpenOtpLogin = { navController.navigate(AbspayRoutes.LOGIN) }
             )
         }
-        composable(AbspayRoutes.HISTORY) {
-            TransactionsScreen(
-                uiState = uiState,
-                onLoadTransactions = viewModel::loadTransactions,
-                onDownloadReceipt = viewModel::downloadAndShareReceipt
-            )
+        composable(AbspayRoutes.WALLET) {
+            if (uiState.sessionState == AuthSessionState.Authenticated) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    var showHistory by remember { mutableStateOf(false) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(selected = !showHistory, onClick = { showHistory = false }, label = { Text("Wallet & Ledger") })
+                        FilterChip(selected = showHistory, onClick = { showHistory = true }, label = { Text("Receipts & History") })
+                    }
+                    if (!showHistory) {
+                        WalletScreen(
+                            uiState = uiState,
+                            onRefreshWallet = viewModel::loadWallet,
+                            onInitiateTopup = viewModel::initiateWalletTopup
+                        )
+                    } else {
+                        TransactionsScreen(
+                            uiState = uiState,
+                            onLoadTransactions = viewModel::loadTransactions,
+                            onDownloadReceipt = viewModel::downloadAndShareReceipt
+                        )
+                    }
+                }
+            } else {
+                LoginScreen(
+                    uiState = uiState,
+                    onLanguageSelected = viewModel::setLanguage,
+                    onSendOtp = viewModel::sendOtp,
+                    onVerifyOtp = viewModel::verifyOtp,
+                    onUpdateServerUrl = viewModel::updateServerBaseUrl,
+                    onRefreshHealth = viewModel::checkServerHealth
+                )
+            }
         }
         composable(AbspayRoutes.ACCOUNT) {
             SettingsScreen(
@@ -176,7 +225,28 @@ private fun AbspayNavGraph(
                 onLoadTickets = viewModel::loadTickets,
                 onSubmitTicket = viewModel::submitSupportTicket,
                 onUpdateServerUrl = viewModel::updateServerBaseUrl,
-                onLogout = viewModel::logout
+                onLogout = {
+                    if (uiState.sessionState == AuthSessionState.Authenticated) {
+                        viewModel.logout()
+                    } else {
+                        navController.navigate(AbspayRoutes.LOGIN)
+                    }
+                }
+            )
+        }
+        composable(AbspayRoutes.LOGIN) {
+            LaunchedEffect(uiState.sessionState) {
+                if (uiState.sessionState == AuthSessionState.Authenticated) {
+                    navController.popBackStack()
+                }
+            }
+            LoginScreen(
+                uiState = uiState,
+                onLanguageSelected = viewModel::setLanguage,
+                onSendOtp = viewModel::sendOtp,
+                onVerifyOtp = viewModel::verifyOtp,
+                onUpdateServerUrl = viewModel::updateServerBaseUrl,
+                onRefreshHealth = viewModel::checkServerHealth
             )
         }
     }

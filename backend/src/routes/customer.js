@@ -4,6 +4,40 @@ const { requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
 
+router.get('/website/bootstrap', async (_req, res) => {
+  try {
+    const [settingsRes, offersRes] = await Promise.all([
+      pool.query(`SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ('website_config', 'android_app_config')`),
+      pool.query(
+        `SELECT id, code, title, description, service_type, cashback_percent, max_cashback_paise, min_txn_paise, valid_until
+         FROM offers WHERE is_active = TRUE AND (valid_until IS NULL OR valid_until > NOW())
+         ORDER BY created_at DESC LIMIT 12`
+      )
+    ]);
+    const settings = Object.fromEntries(settingsRes.rows.map((r) => [r.setting_key, r.setting_value]));
+    res.json({
+      brand: 'ABSPAY',
+      tagline: 'Smart Recharge. Secure Payments. Powerful APIs.',
+      websiteConfig: settings.website_config || {},
+      androidConfig: settings.android_app_config || {},
+      offers: offersRes.rows,
+      services: [
+        { code: 'mobile', name: 'Mobile Recharge', subtitle: 'Prepaid & Postpaid' },
+        { code: 'dth', name: 'DTH Recharge', subtitle: 'Tata Play, Airtel, Dish, Sun' },
+        { code: 'electricity', name: 'Electricity Bill', subtitle: 'State Boards via BBPS' },
+        { code: 'gas', name: 'Gas Bill', subtitle: 'Piped Gas & Cylinders' },
+        { code: 'water', name: 'Water Bill', subtitle: 'Municipal Water Boards' },
+        { code: 'broadband', name: 'Broadband', subtitle: 'Fiber & Landline' },
+        { code: 'fastag', name: 'FASTag Recharge', subtitle: 'NHAI Toll Wallets' },
+        { code: 'insurance', name: 'Insurance', subtitle: 'Life, Health & Motor' },
+        { code: 'loan', name: 'Loan EMI', subtitle: 'NBFC & Bank EMIs' }
+      ]
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get('/dashboard', requireAuth, async (req, res) => {
   const [txns, unread, offers] = await Promise.all([
     pool.query(
