@@ -1,0 +1,65 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.BuildConfig
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.util.UUID
+
+private val Context.dataStore by preferencesDataStore(name = "abspay_session_prefs")
+
+class SessionPreferences(private val context: Context) {
+
+    companion object {
+        private val KEY_JWT_TOKEN = stringPreferencesKey("jwt_token")
+        private val KEY_LANGUAGE = stringPreferencesKey("preferred_language")
+        private val KEY_DEVICE_ID = stringPreferencesKey("device_id")
+        private val KEY_API_BASE_URL = stringPreferencesKey("api_base_url")
+        private val KEY_FCM_TOKEN = stringPreferencesKey("fcm_token")
+    }
+
+    val jwtTokenFlow: Flow<String?> = context.dataStore.data.map { it[KEY_JWT_TOKEN] }
+    val languageFlow: Flow<String> = context.dataStore.data.map { it[KEY_LANGUAGE] ?: "en" }
+    val apiBaseUrlFlow: Flow<String> = context.dataStore.data.map {
+        it[KEY_API_BASE_URL] ?: BuildConfig.DEFAULT_API_BASE_URL
+    }
+
+    suspend fun getOrCreateDeviceId(): String {
+        val existing = context.dataStore.data.map { it[KEY_DEVICE_ID] }.first()
+        if (!existing.isNullOrBlank()) return existing
+        val created = "and_${UUID.randomUUID()}"
+        context.dataStore.edit { it[KEY_DEVICE_ID] = created }
+        return created
+    }
+
+    suspend fun getJwtToken(): String? = jwtTokenFlow.first()
+
+    suspend fun saveJwtToken(token: String) {
+        context.dataStore.edit { it[KEY_JWT_TOKEN] = token }
+    }
+
+    suspend fun clearSession() {
+        context.dataStore.edit { it.remove(KEY_JWT_TOKEN) }
+    }
+
+    suspend fun saveLanguage(lang: String) {
+        context.dataStore.edit { it[KEY_LANGUAGE] = lang }
+    }
+
+    suspend fun getApiBaseUrl(): String = apiBaseUrlFlow.first()
+
+    suspend fun saveApiBaseUrl(url: String) {
+        val normalized = if (url.endsWith("/")) url else "$url/"
+        context.dataStore.edit { it[KEY_API_BASE_URL] = normalized }
+    }
+
+    suspend fun saveFcmToken(token: String) {
+        context.dataStore.edit { it[KEY_FCM_TOKEN] = token }
+    }
+
+    suspend fun getFcmToken(): String? = context.dataStore.data.map { it[KEY_FCM_TOKEN] }.first()
+}

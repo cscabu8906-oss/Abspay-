@@ -1,0 +1,6 @@
+{
+  "name": "ABSPAY",
+  "description": "Smart Recharge. Secure Payments. Powerful APIs. Complete Indian fintech ecosystem with Android app, responsive website, B2B/Master Recharge API engine, and centralized Hostinger VPS backend.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

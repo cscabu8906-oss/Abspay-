@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="abspay_navy">#FF06164D</color>
+    <color name="abspay_royal">#FF0A2472</color>
+    <color name="abspay_electric">#FF1E6BFF</color>
+    <color name="abspay_cyan">#FF00B4FF</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

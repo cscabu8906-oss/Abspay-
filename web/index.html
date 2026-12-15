@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ABSPAY — Smart Recharge. Secure Payments. Powerful APIs.</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="#home" class="brand" data-nav="home">
+        <span class="brand-mark">A</span>
+        <div>
+          <div class="brand-name">ABSPAY</div>
+          <div class="brand-tag" data-i18n="tagline">Smart Recharge. Secure Payments. Powerful APIs.</div>
+        </div>
+      </a>
+
+      <nav class="nav-links" id="mainNav">
+        <a href="#home" data-nav="home" data-i18n="nav_home">Home</a>
+        <a href="#services" data-nav="services" data-i18n="nav_services">Recharge & Bills</a>
+        <a href="#wallet" data-nav="wallet" data-i18n="nav_wallet">Wallet & History</a>
+        <a href="#b2b" data-nav="b2b" data-i18n="nav_b2b">B2B & Portals</a>
+        <a href="#api-docs" data-nav="api-docs" data-i18n="nav_api">API Docs</a>
+        <a href="#admin" data-nav="admin" data-i18n="nav_admin">Admin Panel</a>
+        <a href="#about" data-nav="about" data-i18n="nav_about">About & Support</a>
+      </nav>
+
+      <div class="topbar-actions">
+        <select id="langSelect" class="lang-select" aria-label="Language">
+          <option value="en">English</option>
+          <option value="bn">বাংলা</option>
+          <option value="hi">हिन्दी</option>
+        </select>
+        <button id="authActionBtn" class="btn btn-primary" data-i18n="btn_login">OTP Login</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="appRoot"></main>
+
+  <footer class="footer">
+    <div class="container footer-grid">
+      <div>
+        <div class="brand-name" style="color:#fff">ABSPAY</div>
+        <p class="muted-light">Smart Recharge. Secure Payments. Powerful APIs. Centralized Hostinger VPS Fintech Infrastructure.</p>
+      </div>
+      <div>
+        <h4>Consumer Services</h4>
+        <ul>
+          <li>Mobile Prepaid & Postpaid</li>
+          <li>DTH & FASTag Recharge</li>
+          <li>Electricity, Gas & Water (BBPS)</li>
+          <li>Broadband, Insurance & Loan EMI</li>
+        </ul>
+      </div>
+      <div>
+        <h4>Enterprise & Portals</h4>
+        <ul>
+          <li>Master Recharge API (HMAC-SHA256)</li>
+          <li>Company, Distributor & Retailer Portals</li>
+          <li>Master Admin Control Center</li>
+          <li>Hostinger VPS PostgreSQL + FCM Alerts</li>
+        </ul>
+      </div>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
