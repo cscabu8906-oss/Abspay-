@@ -95,6 +95,14 @@ const state = {
   adminRequires2fa: false,
   pending2faSetup: null,
   adminUserSearch: '',
+  adminUserDataPage: 1,
+  adminUserDataQ: '',
+  adminUserDataRole: '',
+  adminUserDataStatus: '',
+  adminUserDataKyc: '',
+  adminUserDataFrom: '',
+  adminUserDataTo: '',
+  adminUserDataSubTab: 'profile',
   selectedAdminUserReport: null,
   adminTxnPage: 1,
   adminTxnQ: '',
@@ -1170,8 +1178,63 @@ window.saveCustomerAdmin = async (id) => {
 window.openUserFinancialReport = async (id) => {
   try {
     state.selectedAdminUserReport = await api(`/api/v1/admin/users/${id}/financial-report`);
+    state.adminUserDataSubTab = 'profile';
     render();
   } catch (e) { showToast(e.message, true); }
+};
+
+window.inspectUserData = async (id) => {
+  try {
+    const qs = new URLSearchParams({
+      ...(state.adminUserDataFrom ? { from: state.adminUserDataFrom } : {}),
+      ...(state.adminUserDataTo ? { to: state.adminUserDataTo } : {})
+    }).toString();
+    state.selectedAdminUserReport = await api(`/api/v1/admin/user-data/${id}${qs ? `?${qs}` : ''}`);
+    state.adminTab = 'userData';
+    state.adminUserDataSubTab = 'profile';
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.applyUserReportDateFilter = async (id) => {
+  try {
+    state.adminUserDataFrom = document.getElementById('udFrom')?.value || '';
+    state.adminUserDataTo = document.getElementById('udTo')?.value || '';
+    const qs = new URLSearchParams({
+      ...(state.adminUserDataFrom ? { from: state.adminUserDataFrom } : {}),
+      ...(state.adminUserDataTo ? { to: state.adminUserDataTo } : {})
+    }).toString();
+    state.selectedAdminUserReport = await api(`/api/v1/admin/user-data/${id}${qs ? `?${qs}` : ''}`);
+    render();
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.setUserDataSubTab = (subTab) => {
+  state.adminUserDataSubTab = subTab;
+  render();
+};
+
+window.applyUserDataFilters = () => {
+  state.adminUserDataPage = 1;
+  state.adminUserDataQ = document.getElementById('udSearchQ')?.value.trim() || '';
+  state.adminUserDataRole = document.getElementById('udFilterRole')?.value || '';
+  state.adminUserDataStatus = document.getElementById('udFilterStatus')?.value || '';
+  state.adminUserDataKyc = document.getElementById('udFilterKyc')?.value || '';
+  render();
+};
+
+window.resetUserDataFilters = () => {
+  state.adminUserDataPage = 1;
+  state.adminUserDataQ = '';
+  state.adminUserDataRole = '';
+  state.adminUserDataStatus = '';
+  state.adminUserDataKyc = '';
+  render();
+};
+
+window.changeUserDataPage = (delta) => {
+  state.adminUserDataPage = Math.max(1, (state.adminUserDataPage || 1) + delta);
+  render();
 };
 
 window.closeUserFinancialReport = () => {
@@ -1182,6 +1245,19 @@ window.closeUserFinancialReport = () => {
 window.exportUserReport = async (id, format) => {
   try {
     await downloadWithAuth(`/api/v1/admin/users/${id}/financial-report/export?format=${format}`, `ABSPAY_UserReport_${id}.${format}`);
+  } catch (e) { showToast(e.message, true); }
+};
+
+window.exportUserSectionReport = async (id, section, format) => {
+  try {
+    const qs = new URLSearchParams({
+      section,
+      format,
+      ...(state.adminUserDataFrom ? { from: state.adminUserDataFrom } : {}),
+      ...(state.adminUserDataTo ? { to: state.adminUserDataTo } : {})
+    }).toString();
+    await downloadWithAuth(`/api/v1/admin/user-data/${id}/export?${qs}`, `ABSPAY_User_${section}_${id}.${format}`);
+    showToast(`Exported ${section} report (${format.toUpperCase()})`);
   } catch (e) { showToast(e.message, true); }
 };
 

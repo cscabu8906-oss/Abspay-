@@ -19,11 +19,18 @@ const { verifyUpstreamTransactionStatus } = require('../services/providers');
 const { broadcastAnnouncement, sendNotification } = require('../services/fcm');
 const { broadcastEvent } = require('../services/websocket');
 const { toSafeCsv, buildSimplePdf } = require('../services/pdfExport');
+const {
+  listUsersForAdmin,
+  buildUserDataReport,
+  buildUserExportPayload
+} = require('../services/adminUserDataService');
+const adminMonitoringRoutes = require('./adminMonitoring');
 
 const router = express.Router();
 
 router.use(requireAuth);
 router.use(requireRole(...ADMIN_PANEL_ROLES));
+router.use(adminMonitoringRoutes);
 
 async function writeAudit(actor, action, resourceType, resourceId, req, afterState = null, beforeState = null, severity = 'info') {
   await pool.query(
@@ -125,40 +132,18 @@ router.get('/overview', requirePermission('admin.dashboard.view'), async (_req, 
   }
 });
 
-// L. Admin User Management (list, create, update, activity)
-router.get('/customers', requirePermission('admin.users.view'), async (req, res) => {
-  const { q, role, kycStatus, active, suspicious } = req.query || {};
-  const params = [];
-  const conds = [];
-  if (q) {
-    params.push(`%${String(q).trim()}%`);
-    conds.push(`(full_name ILIKE $${params.length} OR mobile ILIKE $${params.length} OR email ILIKE $${params.length})`);
+// L. Admin User Data Management (search by name, mobile, email, user ID + pagination)
+async function handleListAdminUsers(req, res) {
+  try {
+    const result = await listUsersForAdmin(req.query || {});
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
-  if (role) {
-    params.push(String(role));
-    conds.push(`role = $${params.length}`);
-  }
-  if (kycStatus) {
-    params.push(String(kycStatus));
-    conds.push(`kyc_status = $${params.length}`);
-  }
-  if (active === 'true' || active === 'false') {
-    params.push(active === 'true');
-    conds.push(`is_active = $${params.length}`);
-  }
-  if (suspicious === 'true') {
-    conds.push(`suspicious_flag = TRUE`);
-  }
-  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
-  const rows = await pool.query(
-    `SELECT id, full_name, mobile, email, role, kyc_status, preferred_language, wallet_balance_paise,
-            daily_txn_limit_paise, per_txn_limit_paise, suspicious_flag, suspicious_reason,
-            is_active, failed_login_attempts, last_login_at, created_at
-     FROM customers ${where} ORDER BY created_at DESC LIMIT 200`,
-    params
-  );
-  res.json({ customers: rows.rows });
-});
+}
+
+router.get('/customers', requirePermission('admin.users.view'), handleListAdminUsers);
+router.get('/user-data/users', requirePermission('admin.users.view'), handleListAdminUsers);
 
 router.post('/users', requirePermission('admin.users.manage'), async (req, res) => {
   try {
@@ -264,212 +249,61 @@ router.get('/users/:id/activity', requirePermission('admin.users.view'), async (
   res.json({ devices: devices.rows, sessions: sessions.rows, auditLogs: logs.rows });
 });
 
-// I. User-Wise Complete Financial Report (all 18 sections + filters)
-async function buildUserFinancialReport(userId, query = {}) {
-  const userRes = await pool.query(
-    `SELECT id, full_name, mobile, email, role, kyc_status, kyc_notes, preferred_language, wallet_balance_paise,
-            daily_txn_limit_paise, per_txn_limit_paise, suspicious_flag, suspicious_reason, is_active,
-            failed_login_attempts, last_login_at, created_at
-     FROM customers WHERE id = $1`,
-    [userId]
-  );
-  if (userRes.rows.length === 0) return null;
-  const user = userRes.rows[0];
-
-  const txnParams = [userId];
-  const txnConds = ['t.user_id = $1'];
-  const ledgerParams = [userId];
-  const ledgerConds = ['wl.user_id = $1'];
-
-  if (query.from) {
-    const iso = new Date(String(query.from)).toISOString();
-    txnParams.push(iso);
-    txnConds.push(`t.created_at >= $${txnParams.length}`);
-    ledgerParams.push(iso);
-    ledgerConds.push(`wl.created_at >= $${ledgerParams.length}`);
-  }
-  if (query.to) {
-    const endDate = new Date(String(query.to));
-    if (String(query.to).length <= 10) endDate.setHours(23, 59, 59, 999);
-    const iso = endDate.toISOString();
-    txnParams.push(iso);
-    txnConds.push(`t.created_at <= $${txnParams.length}`);
-    ledgerParams.push(iso);
-    ledgerConds.push(`wl.created_at <= $${ledgerParams.length}`);
-  }
-  if (query.txnType) {
-    txnParams.push(String(query.txnType));
-    txnConds.push(`t.txn_type = $${txnParams.length}`);
-  }
-  if (query.status) {
-    txnParams.push(String(query.status));
-    txnConds.push(`t.status = $${txnParams.length}`);
-  }
-
-  const [
-    txnAggRes,
-    ledgerAggRes,
-    commAggRes,
-    refundAggRes,
-    ledgerRowsRes,
-    txnRowsRes,
-    dailyReportRes,
-    monthlyReportRes,
-    svcPermsRes,
-    commOverridesRes
-  ] = await Promise.all([
-    pool.query(
-      `SELECT
-         COUNT(*) FILTER (WHERE t.txn_type IN ('mobile_recharge', 'dth_recharge'))::int AS total_recharge_count,
-         COUNT(*) FILTER (WHERE t.txn_type IN ('mobile_recharge', 'dth_recharge') AND t.status = 'success')::int AS success_recharge_count,
-         COUNT(*) FILTER (WHERE t.txn_type IN ('mobile_recharge', 'dth_recharge') AND t.status = 'failed')::int AS failed_recharge_count,
-         COALESCE(SUM(t.amount_paise) FILTER (WHERE t.txn_type IN ('mobile_recharge', 'dth_recharge') AND t.status = 'success'), 0)::bigint AS total_recharge_amount_paise,
-         COUNT(*) FILTER (WHERE t.txn_type = 'bill_payment')::int AS total_bill_count,
-         COALESCE(SUM(t.amount_paise) FILTER (WHERE t.txn_type = 'bill_payment' AND t.status = 'success'), 0)::bigint AS total_bill_amount_paise
-       FROM transactions t WHERE ${txnConds.join(' AND ')}`,
-      txnParams
-    ),
-    pool.query(
-      `SELECT
-         COALESCE(SUM(wl.amount_paise) FILTER (WHERE wl.entry_type = 'credit'), 0)::bigint AS total_credit_paise,
-         COALESCE(SUM(wl.amount_paise) FILTER (WHERE wl.entry_type = 'debit'), 0)::bigint AS total_debit_paise
-       FROM wallet_ledger wl WHERE ${ledgerConds.join(' AND ')}`,
-      ledgerParams
-    ),
-    pool.query(
-      `SELECT COALESCE(SUM(commission_paise), 0)::bigint AS total_commission_paise
-       FROM commission_payouts WHERE recipient_user_id = $1`,
-      [userId]
-    ),
-    pool.query(
-      `SELECT COALESCE(SUM(amount_paise), 0)::bigint AS total_refund_paise
-       FROM refunds WHERE user_id = $1 AND status = 'processed'`,
-      [userId]
-    ),
-    pool.query(
-      `SELECT wl.*, COALESCE(wl.reference_number, t.reference_id, wl.id::text) AS ref_no
-       FROM wallet_ledger wl
-       LEFT JOIN transactions t ON t.id = wl.transaction_id
-       WHERE ${ledgerConds.join(' AND ')}
-       ORDER BY wl.created_at DESC LIMIT 200`,
-      ledgerParams
-    ),
-    pool.query(
-      `SELECT t.*, r.subscriber_number, r.operator_code, b.category AS bill_category, b.consumer_number
-       FROM transactions t
-       LEFT JOIN recharge_records r ON r.transaction_id = t.id
-       LEFT JOIN bill_payment_records b ON b.transaction_id = t.id
-       WHERE ${txnConds.join(' AND ')}
-       ORDER BY t.created_at DESC LIMIT 200`,
-      txnParams
-    ),
-    pool.query(
-      `SELECT TO_CHAR(DATE_TRUNC('day', t.created_at), 'YYYY-MM-DD') AS period,
-              COUNT(*)::int AS txn_count,
-              COUNT(*) FILTER (WHERE t.status = 'success')::int AS success_count,
-              COALESCE(SUM(t.amount_paise) FILTER (WHERE t.status = 'success'), 0)::bigint AS volume_paise,
-              COALESCE(SUM(t.commission_paise) FILTER (WHERE t.status = 'success'), 0)::bigint AS commission_paise
-       FROM transactions t WHERE ${txnConds.join(' AND ')}
-       GROUP BY DATE_TRUNC('day', t.created_at)
-       ORDER BY DATE_TRUNC('day', t.created_at) DESC LIMIT 31`,
-      txnParams
-    ),
-    pool.query(
-      `SELECT TO_CHAR(DATE_TRUNC('month', t.created_at), 'YYYY-MM') AS period,
-              COUNT(*)::int AS txn_count,
-              COUNT(*) FILTER (WHERE t.status = 'success')::int AS success_count,
-              COALESCE(SUM(t.amount_paise) FILTER (WHERE t.status = 'success'), 0)::bigint AS volume_paise,
-              COALESCE(SUM(t.commission_paise) FILTER (WHERE t.status = 'success'), 0)::bigint AS commission_paise
-       FROM transactions t WHERE ${txnConds.join(' AND ')}
-       GROUP BY DATE_TRUNC('month', t.created_at)
-       ORDER BY DATE_TRUNC('month', t.created_at) DESC LIMIT 12`,
-      txnParams
-    ),
-    pool.query(`SELECT * FROM user_service_permissions WHERE user_id = $1`, [userId]),
-    pool.query(`SELECT * FROM user_commission_overrides WHERE user_id = $1`, [userId])
-  ]);
-
-  const ta = txnAggRes.rows[0];
-  const la = ledgerAggRes.rows[0];
-
-  return {
-    userInfo: user,
-    registrationDate: user.created_at,
-    accountStatus: user.is_active ? 'active' : 'suspended',
-    totalRechargeCount: ta.total_recharge_count,
-    successfulRechargeCount: ta.success_recharge_count,
-    failedRechargeCount: ta.failed_recharge_count,
-    totalRechargeAmountPaise: Number(ta.total_recharge_amount_paise),
-    totalBillPaymentCount: ta.total_bill_count,
-    totalBillPaymentAmountPaise: Number(ta.total_bill_amount_paise),
-    walletCurrentBalancePaise: Number(user.wallet_balance_paise),
-    totalWalletCreditPaise: Number(la.total_credit_paise),
-    totalWalletDebitPaise: Number(la.total_debit_paise),
-    totalCommissionEarnedPaise: Number(commAggRes.rows[0].total_commission_paise),
-    totalRefundAmountPaise: Number(refundAggRes.rows[0].total_refund_paise),
-    walletLedger: ledgerRowsRes.rows,
-    transactionHistory: txnRowsRes.rows,
-    dailyBusinessReport: dailyReportRes.rows,
-    monthlyBusinessReport: monthlyReportRes.rows,
-    userServicePermissions: svcPermsRes.rows,
-    userCommissionOverrides: commOverridesRes.rows
-  };
-}
-
-router.get('/users/:id/financial-report', requirePermission('admin.users.view', 'admin.wallet.view'), async (req, res) => {
+// I. User Data Management: Complete Individual Profile, Wallet, Recharge, Bills, Commissions, Refunds, Settlements, Daily/Weekly/Monthly, Login & Security Logs
+async function handleGetUserDataReport(req, res) {
   try {
-    const report = await buildUserFinancialReport(req.params.id, req.query || {});
+    const report = await buildUserDataReport(req.params.id, req.query || {});
     if (!report) return res.status(404).json({ error: 'User not found' });
     res.json(report);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
-});
+}
 
-router.get('/users/:id/financial-report/export', requirePermission('admin.wallet.view'), async (req, res) => {
+async function handleExportUserDataReport(req, res) {
   try {
-    const report = await buildUserFinancialReport(req.params.id, req.query || {});
+    const report = await buildUserDataReport(req.params.id, req.query || {});
     if (!report) return res.status(404).json({ error: 'User not found' });
-    const format = String(req.query.format || 'csv').toLowerCase();
+    const format = String(req.query.format || 'csv').toLowerCase() === 'pdf' ? 'pdf' : 'csv';
+    const payload = buildUserExportPayload(report, req.query.section || 'ledger');
 
-    const rows = report.walletLedger.map((r) => [
-      new Date(r.created_at).toISOString().slice(0, 19).replace('T', ' '),
-      r.ref_no,
-      r.ledger_category,
-      r.entry_type === 'credit' ? (Number(r.amount_paise) / 100).toFixed(2) : '0.00',
-      r.entry_type === 'debit' ? (Number(r.amount_paise) / 100).toFixed(2) : '0.00',
-      (Number(r.balance_before_paise) / 100).toFixed(2),
-      (Number(r.balance_after_paise) / 100).toFixed(2),
-      r.narration
-    ]);
+    await writeAudit(
+      req.user,
+      'admin_export_user_report',
+      'customer',
+      req.params.id,
+      req,
+      { format, section: payload.section, from: req.query.from || null, to: req.query.to || null, rowCount: payload.rows.length }
+    );
 
+    const safeFilePrefix = `ABSPAY_User_${payload.section}_${req.params.id}`;
     if (format === 'pdf') {
       const pdfBuf = buildSimplePdf({
-        title: `ABSPAY User Financial Report - ${report.userInfo.full_name}`,
-        subtitle: `Role: ${report.userInfo.role} | Status: ${report.accountStatus} | Mobile: ${report.userInfo.mobile || '-'}`,
-        metaLines: [
-          `Balance: INR ${(report.walletCurrentBalancePaise / 100).toFixed(2)} | Credit: INR ${(report.totalWalletCreditPaise / 100).toFixed(2)} | Debit: INR ${(report.totalWalletDebitPaise / 100).toFixed(2)}`,
-          `Recharge Vol: INR ${(report.totalRechargeAmountPaise / 100).toFixed(2)} (${report.successfulRechargeCount}/${report.totalRechargeCount}) | Bills: INR ${(report.totalBillPaymentAmountPaise / 100).toFixed(2)} | Comm: INR ${(report.totalCommissionEarnedPaise / 100).toFixed(2)}`
-        ],
-        columns: ['DateTime', 'Ref', 'Category', 'Credit', 'Debit', 'Open', 'Close'],
-        rows: rows.map((r) => r.slice(0, 7))
+        title: payload.title,
+        subtitle: payload.subtitle,
+        metaLines: payload.metaLines,
+        columns: payload.headers.slice(0, 7),
+        rows: payload.rows.map((r) => r.slice(0, 7))
       });
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `attachment; filename="ABSPAY_UserReport_${req.params.id}.pdf"`);
+      res.setHeader('Content-Disposition', `attachment; filename="${safeFilePrefix}.pdf"`);
       return res.send(pdfBuf);
     }
 
-    const csv = toSafeCsv(
-      ['DateTime', 'Reference', 'Category', 'CreditINR', 'DebitINR', 'OpeningINR', 'ClosingINR', 'Narration'],
-      rows
-    );
+    const csv = toSafeCsv(payload.headers, payload.rows);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="ABSPAY_UserReport_${req.params.id}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFilePrefix}.csv"`);
     res.send(csv);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
-});
+}
+
+router.get('/users/:id/financial-report', requirePermission('admin.users.view', 'admin.wallet.view'), handleGetUserDataReport);
+router.get('/user-data/:id', requirePermission('admin.users.view', 'admin.wallet.view'), handleGetUserDataReport);
+
+router.get('/users/:id/financial-report/export', requirePermission('admin.wallet.view'), handleExportUserDataReport);
+router.get('/user-data/:id/export', requirePermission('admin.wallet.view'), handleExportUserDataReport);
 
 // J. Admin Service & Operator Control
 router.get('/services', requirePermission('admin.services.manage', 'admin.dashboard.view'), async (_req, res) => {

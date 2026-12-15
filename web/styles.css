@@ -69,6 +69,7 @@ code, pre, .mono { font-family: 'JetBrains Mono', monospace; }
 .btn-danger { background: var(--danger); color: #fff; }
 .btn-success { background: var(--success); color: #fff; }
 .btn-sm { padding: 6px 12px; font-size: 12px; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .hero {
   background: radial-gradient(circle at top right, #1e6bff, var(--navy) 65%);

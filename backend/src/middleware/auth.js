@@ -24,6 +24,7 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'admin.support.manage': true,
     'admin.roles.manage': true,
     'admin.audit.view': true,
+    'admin.db.monitor': true,
     'portal.recharge': true,
     'portal.bbps': true,
     'portal.wallet': true,
@@ -46,6 +47,7 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'admin.support.manage': true,
     'admin.roles.manage': false,
     'admin.audit.view': true,
+    'admin.db.monitor': true,
     'portal.recharge': true,
     'portal.bbps': true,
     'portal.wallet': true,
@@ -61,7 +63,8 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'admin.refunds.process': true,
     'admin.settlements.process': true,
     'admin.commissions.manage': true,
-    'admin.audit.view': true
+    'admin.audit.view': true,
+    'admin.db.monitor': true
   },
   support_manager: {
     'admin.dashboard.view': true,
@@ -75,7 +78,8 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'admin.services.manage': true,
     'admin.api.manage': true,
     'admin.transactions.view': true,
-    'admin.audit.view': true
+    'admin.audit.view': true,
+    'admin.db.monitor': true
   },
   company: {
     'portal.recharge': true,

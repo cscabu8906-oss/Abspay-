@@ -40,11 +40,22 @@ window.renderAdminModule = async function renderAdminModule() {
   const isSuper = state.user?.role === 'super_admin';
   const can = (p) => isSuper || perms[p] === true;
 
+  const tab = state.adminTab || 'overview';
+  const userDataQs = new URLSearchParams({
+    page: String(state.adminUserDataPage || 1),
+    limit: '25',
+    ...(state.adminUserDataQ ? { q: state.adminUserDataQ } : {}),
+    ...(state.adminUserDataRole ? { role: state.adminUserDataRole } : {}),
+    ...(state.adminUserDataStatus ? { active: state.adminUserDataStatus } : {}),
+    ...(state.adminUserDataKyc ? { kycStatus: state.adminUserDataKyc } : {})
+  }).toString();
+
   const [
     ov, customersRes, companiesRes, distRes, retRes,
     clientsRes, servicesRes, txnsRes, walletsRes, settlementsRes,
     refundsRes, commissionsRes, offersRes, ticketsRes,
-    rolesRes, settingsRes, auditRes, apiLogsRes
+    rolesRes, settingsRes, auditRes, apiLogsRes,
+    userDataListRes, dbMonitorRes
   ] = await Promise.all([
     can('admin.dashboard.view') ? api('/api/v1/admin/overview').catch(() => ({ metrics: {} })) : Promise.resolve({ metrics: {} }),
     can('admin.users.view') ? api(`/api/v1/admin/customers?q=${encodeURIComponent(state.adminUserSearch || '')}`).catch(() => ({ customers: [] })) : Promise.resolve({ customers: [] }),
@@ -63,18 +74,21 @@ window.renderAdminModule = async function renderAdminModule() {
     can('admin.roles.manage') || can('admin.dashboard.view') ? api('/api/v1/admin/roles').catch(() => ({ roles: [] })) : Promise.resolve({ roles: [] }),
     can('admin.dashboard.view') ? api('/api/v1/admin/settings').catch(() => ({ settings: [] })) : Promise.resolve({ settings: [] }),
     can('admin.audit.view') ? api('/api/v1/admin/audit-logs').catch(() => ({ auditLogs: [] })) : Promise.resolve({ auditLogs: [] }),
-    can('admin.api.manage') || can('admin.audit.view') ? api('/api/v1/admin/api-logs').catch(() => ({ apiLogs: [] })) : Promise.resolve({ apiLogs: [] })
+    can('admin.api.manage') || can('admin.audit.view') ? api('/api/v1/admin/api-logs').catch(() => ({ apiLogs: [] })) : Promise.resolve({ apiLogs: [] }),
+    can('admin.users.view') && tab === 'userData' ? api(`/api/v1/admin/user-data/users?${userDataQs}`).catch(() => ({ customers: [], total: 0, page: 1, totalPages: 1 })) : Promise.resolve(null),
+    can('admin.db.monitor') && tab === 'dbMonitor' ? api('/api/v1/admin/db-monitoring').catch((e) => ({ error: e.message })) : Promise.resolve(null)
   ]);
 
   const m = ov.metrics || {};
-  const tab = state.adminTab || 'overview';
   const tabs = [
     ['overview', 'Dashboard (17 KPIs)'],
-    ['users', `Users & 18-Pt Reports (${customersRes.customers.length})`],
+    ...(can('admin.users.view') ? [['userData', 'User Data Management']] : []),
+    ['users', `Users & Roles (${customersRes.customers.length})`],
     ['services', `Services & Operators (${servicesRes.services.length})`],
     ['wallets', `Wallets & Ledger (${walletsRes.wallets.length})`],
     ['transactions', `Live Transactions (${txnsRes.total || txnsRes.transactions.length})`],
     ['api', `B2B API & Providers (${clientsRes.apiClients.length})`],
+    ...(can('admin.db.monitor') ? [['dbMonitor', 'Database Monitoring']] : []),
     ['roles', `RBAC Roles, Settings & Logs`]
   ];
 
@@ -132,6 +146,10 @@ window.renderAdminModule = async function renderAdminModule() {
         </div>
       </div>
     `;
+  } else if (tab === 'userData') {
+    tabBody = window.renderUserDataManagementTab({ userDataListRes, servicesRes, can });
+  } else if (tab === 'dbMonitor') {
+    tabBody = window.renderDatabaseMonitoringTab(dbMonitorRes);
   } else if (tab === 'users') {
     let userReportHtml = '';
     if (state.selectedAdminUserReport) {
@@ -259,7 +277,7 @@ window.renderAdminModule = async function renderAdminModule() {
                   </td>
                   <td style="white-space:nowrap;">
                     <button class="btn btn-primary btn-sm" onclick="saveCustomerAdmin('${esc(u.id)}')">Save</button>
-                    <button class="btn btn-outline btn-sm" onclick="openUserFinancialReport('${esc(u.id)}')">18-Pt Report</button>
+                    <button class="btn btn-outline btn-sm" onclick="inspectUserData('${esc(u.id)}')">Full User Data</button>
                   </td>
                 </tr>
               `).join('')}
